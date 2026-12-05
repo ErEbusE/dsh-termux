@@ -116,7 +116,7 @@ if grep -qv '^#' <<< "$win"; then
   echo "FAIL: non-comment lines inside help-begin/help-end in $f" >&2
   exit 1
 fi
-for flag in -y --yes -v --version -t --tag --self --patch-set --force -h; do
+for flag in patches check -t --tag -v --version -y --yes --from --force -h --help; do
   grep -qF -- "$flag" <<< "$win" \
     || { echo "FAIL: help block in $f does not document $flag" >&2; exit 1; }
 done

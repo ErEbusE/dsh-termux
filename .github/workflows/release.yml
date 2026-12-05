@@ -1,53 +1,42 @@
 name: release
 
 on:
+  push:
+    branches: [release]
   workflow_dispatch:
     inputs:
       dsh_version:
-        description: 'dsh npm spec to install (e.g. @deepseek-ai/dsh@next, @deepseek-ai/dsh@0.1.5-alpha.1). Empty = the DSH_RELEASE_SPEC repository variable, else @deepseek-ai/dsh@latest.'
+        description: 'dsh npm spec (blank = vars.DSH_RELEASE_SPEC or @deepseek-ai/dsh@latest)'
         required: false
         default: ''
       tag:
-        description: 'Tag override (optional; defaults to dsh-<bundled dsh version>-<VERSION>)'
+        description: 'Tag override (blank = v<VERSION>)'
         required: false
         default: ''
       node_version:
-        description: 'Node.js version override (linux-arm64; default: NODE_VERSION file)'
+        description: 'Node.js version override (blank = NODE_VERSION file)'
         required: false
         default: ''
       notes:
-        description: 'Free-form release notes (fixes, known issues...) appended to the body'
+        description: 'Release notes override (blank = RELEASE_NOTES.md)'
         required: false
         default: ''
-  push:
-    branches: [release]
 
-# Two release builds running at once would race on the same tag/release.
 concurrency:
   group: release-${{ github.ref }}
   cancel-in-progress: false
 
-# Least privilege by default; the build job raises it to `contents: write` for
-# the release upload only.
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm   # arm64 glibc host; node runs natively (no grun)
-    # A real build takes ~15 minutes (the npm install dominates); cap it so a
-    # hung registry cannot burn the 6-hour default.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
-      contents: write           # softprops/action-gh-release creates the release
+      contents: write
     env:
-      # Inputs pass through the environment, never interpolated into the
-      # script text (same hygiene as patch-check.yml).
       INPUT_DSH_VERSION: ${{ github.event.inputs.dsh_version }}
-      # Stable-channel default when a run is not an explicit manual dispatch:
-      # a repository variable can pin the exact dsh a release bundles (e.g.
-      # @deepseek-ai/dsh@0.1.5-alpha.1) without editing this workflow. Unset
-      # means "whatever npm's latest dist-tag points at".
       RELEASE_SPEC_DEFAULT: ${{ vars.DSH_RELEASE_SPEC }}
       INPUT_TAG: ${{ github.event.inputs.tag }}
       INPUT_NODE_VERSION: ${{ github.event.inputs.node_version }}
@@ -56,230 +45,122 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Resolve build inputs
-        id: resolve
+      - name: Resolve inputs & guard tag
+        id: meta
         shell: bash
         run: |
           set -euo pipefail
-          echo "dsh_spec=${INPUT_DSH_VERSION:-${RELEASE_SPEC_DEFAULT:-@deepseek-ai/dsh@latest}}" >> "$GITHUB_OUTPUT"
-          echo "node_version=${INPUT_NODE_VERSION:-$(tr -d '[:space:]' < NODE_VERSION)}" >> "$GITHUB_OUTPUT"
-          echo "project_version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
+          PV="$(tr -d '[:space:]' < VERSION)"
+          TAG="${INPUT_TAG:-v${PV}}"
+          DSH_SPEC="${INPUT_DSH_VERSION:-${RELEASE_SPEC_DEFAULT:-@deepseek-ai/dsh@latest}}"
+          NODE_VER="${INPUT_NODE_VERSION:-$(tr -d '[:space:]' < NODE_VERSION)}"
+          SHA="$(git rev-parse --short HEAD)"
 
-      # Pre-resolve the npm spec (seconds) so we can reject an already-existing
-      # release tag BEFORE paying for the ~15-minute runtime build. A push to
-      # the `release` branch always intends to publish — no VERSION-unchanged
-      # skip gate is needed here (`main` never triggers this workflow).
-      - name: Pre-resolve dsh version & reject existing tag
-        id: precheck
-        shell: bash
-        env:
-          SPEC: ${{ steps.resolve.outputs.dsh_spec }}
-          PV: ${{ steps.resolve.outputs.project_version }}
-        run: |
-          set -euo pipefail
-          RESOLVED="$(python3 - "$SPEC" <<'PYEOF'
-          import json, sys, urllib.request, urllib.parse
-          spec = sys.argv[1]
-          pkg = spec.removeprefix('@')
-          if '@' in pkg:
-              pkg, want = pkg.rsplit('@', 1)
-          else:
-              want = 'latest'  # bare @deepseek-ai/dsh means latest, per npm
-          try:
-              url = 'https://registry.npmjs.org/@' + urllib.parse.quote(pkg, safe='')
-              with urllib.request.urlopen(url, timeout=20) as r:
-                  m = json.load(r)
-          except Exception:
-              print(''); raise SystemExit
-          if want in m.get('versions', {}): print(want)
-          elif want in m.get('dist-tags', {}): print(m['dist-tags'][want])
-          else: print('')
-          PYEOF
-          )"
-          echo "VERSION=$PV  spec=$SPEC  resolved=${RESOLVED:-<unresolvable>}"
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-          elif [ -n "$RESOLVED" ]; then
-            TAG="dsh-${RESOLVED}-${PV}"
-          else
-            echo "note: spec '$SPEC' is not pre-resolvable; the post-build tag guard still applies."
-            exit 0
-          fi
+          # Fail in seconds if this tag already exists (forgot to bump VERSION?).
           bash packaging/require-free-tag.sh "$TAG"
-          echo "pre-build tag check passed: $TAG is free"
 
-      - name: Check build prerequisites
-        run: |
-          set -euo pipefail
-          git --version
-          curl --version | head -1
+          {
+            echo "project_version=$PV"
+            echo "tag=$TAG"
+            echo "dsh_spec=$DSH_SPEC"
+            echo "node_version=$NODE_VER"
+            echo "sha=$SHA"
+          } >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG  dsh_spec=$DSH_SPEC  node=$NODE_VER  sha=$SHA"
 
       - name: Build runtime (node + app + patches)
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
-          DSH_NODE_VERSION: ${{ steps.resolve.outputs.node_version }}
-          DSH_DSH_VERSION: ${{ steps.resolve.outputs.dsh_spec }}
-        run: |
-          bash packaging/build-runtime.sh
+          DSH_NODE_VERSION: ${{ steps.meta.outputs.node_version }}
+          DSH_DSH_VERSION: ${{ steps.meta.outputs.dsh_spec }}
+        run: bash packaging/build-runtime.sh
 
-      # Read back what actually got installed — the request spec ("@...@latest")
-      # may resolve to anything at build time, and the release page should state
-      # the real thing.
       - name: Resolve bundled dsh version
         id: dshver
         run: |
           set -euo pipefail
           RT="${{ github.workspace }}/dsh-termux"
           DSH_RESOLVED="$("$RT/node/bin/node" -p "require('$RT/app/node_modules/@deepseek-ai/dsh/package.json').version")"
-          echo "Bundled dsh: $DSH_RESOLVED (requested spec: ${{ steps.resolve.outputs.dsh_spec }})"
+          echo "Bundled dsh: $DSH_RESOLVED"
           echo "dsh_resolved=$DSH_RESOLVED" >> "$GITHUB_OUTPUT"
-          echo "project_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
-      # Tag = explicit override, or dsh-<bundled dsh version>-<VERSION>.
-      # Guards: the exact tag must not already exist (hard error — re-releasing
-      # the same combination means VERSION was forgotten); require-free-tag.sh is
-      # its single home.
-      - name: Resolve release tag
-        id: tag
-        run: |
-          set -euo pipefail
-          DSH="${{ steps.dshver.outputs.dsh_resolved }}"
-          PV="$(tr -d '[:space:]' < VERSION)"
-          if [ -n "$INPUT_TAG" ]; then
-            TAG="$INPUT_TAG"
-            echo "Tag from dispatch override: $TAG"
-          else
-            TAG="dsh-${DSH}-${PV}"
-            echo "Tag derived from bundled dsh ${DSH} + VERSION ${PV}: $TAG"
-          fi
-          bash packaging/require-free-tag.sh "$TAG"
-          MAX_SEMVER="$(git ls-remote --tags origin 'refs/tags/dsh-*-*' 2>/dev/null \
-            | awk '{print $2}' | sed 's|refs/tags/dsh-||' | awk -F- '{print $NF}' \
-            | sort -V | tail -1)"
-          if [ -n "$MAX_SEMVER" ]; then
-            CMP="$(python3 -c 'import sys
-          a,b=sys.argv[1],sys.argv[2]
-          x=[int(p) for p in a.split(".")]; y=[int(p) for p in b.split(".")]
-          print(">" if x>y else ("=" if x==y else "<"))' "$PV" "$MAX_SEMVER")"
-            if [ "$CMP" = "=" ]; then
-              echo "VERSION unchanged ($PV); releasing as a dsh-update only."
-            elif [ "$CMP" = "<" ]; then
-              echo "::warning::VERSION $PV is OLDER than the already released $MAX_SEMVER (downgrade?). Check the VERSION file."
-            fi
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Prepare release notes
-        run: |
-          set -euo pipefail
-          if [ -z "$INPUT_NOTES" ]; then
-            echo "RELEASE_NOTES=" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          {
-            echo "RELEASE_NOTES<<NOTES_EOF"
-            echo
-            echo "### Notes"
-            echo
-            printf '%s\n' "$INPUT_NOTES"
-            echo "NOTES_EOF"
-          } >> "$GITHUB_ENV"
-
-      - name: Stage release tarball
-        shell: bash
+      - name: Stage release artifacts
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
         run: bash packaging/package-runtime.sh stage
 
       - name: Verify tarball structure
-        shell: bash
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
         run: bash packaging/package-runtime.sh verify
 
       - name: Installer smoke test
-        shell: bash
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
         run: bash packaging/package-runtime.sh smoke
 
+      - name: Assemble release body
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' > release-body.md
+          import os, re, textwrap
+          from pathlib import Path
+
+          notes = os.environ.get("INPUT_NOTES", "").strip()
+          if not notes and Path("RELEASE_NOTES.md").is_file():
+              raw = Path("RELEASE_NOTES.md").read_text(encoding="utf-8")
+              notes = re.sub(r"<!--.*?-->", "", raw, flags=re.S).strip()
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TAG"]
+          dsh_ver = os.environ["DSH_VER"]
+          node_ver = os.environ["NODE_VER"]
+          sha = os.environ["SHA"]
+
+          parts = []
+          if notes:
+              parts.append(notes)
+
+          parts.append(textwrap.dedent(f"""\
+              ### 构建信息
+
+              | 组件 | 版本 |
+              |---|---|
+              | dsh-termux | `{tag}` (`{sha}`) |
+              | `@deepseek-ai/dsh` | `{dsh_ver}` |
+              | Node.js (linux-arm64) | `{node_ver}` |
+
+              ### 安装 / 更新（Termux arm64）
+
+              ```sh
+              # 新安装（需先安装 glibc-repo / glibc / glibc-runner）
+              curl -fsSL https://github.com/{repo}/releases/download/{tag}/install.sh | bash -s -- -r {tag} -y
+
+              # 已有安装更新补丁集或 dsh
+              dsh update patches
+              dsh update -y
+              ```
+
+              完整说明与卸载方式见 [README](https://github.com/{repo}#readme)。
+          """).strip())
+
+          print("\n\n".join(parts))
+          PY
+          cat release-body.md
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          DSH_VER: ${{ steps.dshver.outputs.dsh_resolved }}
+          NODE_VER: ${{ steps.meta.outputs.node_version }}
+          SHA: ${{ steps.meta.outputs.sha }}
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ steps.tag.outputs.tag }}
-          # Title == tag. The repository name is already the page's heading and
-          # the URL; repeating it in every release title only ate the width the
-          # tag itself needs (the tag is the identity: dsh version + VERSION).
-          name: ${{ steps.tag.outputs.tag }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }} (dsh ${{ steps.dshver.outputs.dsh_resolved }})
+          body_path: release-body.md
           generate_release_notes: true
-          # The note as published, so nobody has to re-edit it afterwards:
-          # one physical line per paragraph — GitHub keeps a wrapped source
-          # line as-is in the editor, where it reads as a stray mid-sentence
-          # break — and nothing in it that only maintainers need (how this
-          # workflow is triggered belongs in AGENTS.md, not on the page).
-          # Breaks that carry meaning stay: list items, code fences, and one
-          # sentence per line where a caveat is a list of facts.
-          body: |
-            ## dsh-termux runtime ${{ steps.tag.outputs.tag }}
-
-            Built on arm64 Linux (GitHub Actions `ubuntu-24.04-arm`) with:
-            - dsh requested: `${{ steps.resolve.outputs.dsh_spec }}`
-            - dsh bundled: **${{ steps.dshver.outputs.dsh_resolved }}**
-            - project version: **${{ steps.resolve.outputs.project_version }}** (`VERSION`)
-            - project source: `${{ steps.dshver.outputs.project_sha }}`
-            - Node.js: linux-arm64 `${{ steps.resolve.outputs.node_version }}`
-            - all Android patches from `DSH_PATCH_SET` applied and verified
-
-            Release tags are `dsh-<bundled dsh version>-<project VERSION>`.
-
-            The runtime tarball is self-contained: it bundles the installer, `scripts/update.sh`, `lib/` helpers, and the patch files, so you can keep following upstream dsh without cloning this repository.
-
-            ### Compatibility note
-            This release artifact is a **snapshot** built at release time.
-            It was tested against the dsh version it bundles only.
-            Upstream dsh evolves and may change the patched libs; if the patches drift, this artifact may not work.
-
-            ### Install (on Termux, arm64)
-
-            One-liner:
-
-            ```sh
-            curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | bash -s -- -y
-            ```
-
-            Or manually:
-            1. Download `dsh-termux-runtime.tar.gz` and `install.sh` (both attached).
-            2. Ensure glibc is available:
-            ```sh
-            pkg install glibc-repo && pkg install glibc glibc-runner
-            ```
-            3. Run: `bash install.sh -y` (or `bash install.sh -p dsh-termux-runtime.tar.gz`)
-            4. New shell, then `dsh --version` and `dsh web --port 3080`.
-
-            ### Install a specific release, or go back to an older one
-
-            `DSH_RELEASE` picks which release the installer downloads from; without it the installer resolves `latest`, which by definition never points at a pre-release:
-
-            ```sh
-            curl -fsSL https://github.com/${{ github.repository }}/releases/download/<tag>/install.sh \
-              | DSH_RELEASE=<tag> bash -s -- -y
-            ```
-
-            Run that from a directory with no leftover `*-runtime.tar.gz`:
-            without `-p`, `install.sh` first looks for a runtime tarball **next to itself**, and under `curl | bash` that means the current directory — it would unpack the leftover instead of the release you asked for.
-
-            Installing rewrites `~/.local/opt/dsh-termux`, the `dsh` symlink in `~/.local/bin` and one `# dsh-termux` PATH line in `~/.bashrc`.
-            It never reads or writes `~/.dsh`, so sessions and settings survive installs, updates and rollbacks alike.
-
-            ### Update later (no repo clone needed)
-
-            ```sh
-            dsh update -t next -y        # npm update + automatic patch-set refresh
-            dsh update --self            # refresh the patch set and apply it
-                                         # directly (no npm download)
-            dsh update --patch-set <dir|tar.gz>   # same, from a local patch set
-            ```
-            ${{ env.RELEASE_NOTES }}
           files: |
             ${{ env.ARCHIVE }}
             ${{ env.PATCH_ARCHIVE }}

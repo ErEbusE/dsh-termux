@@ -1,56 +1,29 @@
 name: pre-release
 
-# Publish a Termux runtime built from UPSTREAM SOURCE as a GitHub pre-release.
-# MANUAL ONLY: it runs when a human dispatches it, never on a timer.
-#
-# Why source rather than npm: the probe that preceded this (PR #23) measured the
-# source path at ~4.5 minutes against ~16 for "npm install @deepseek-ai/dsh",
-# it pins an exact upstream commit instead of whatever a dist-tag resolves to,
-# and it can build refs npm never publishes at all. It also confirmed the thing
-# this channel depends on: all three Android patches apply to source-built libs.
-#
-# Why no schedule, even though upstream tags every ~2 days: GitHub Actions
-# cannot subscribe to another repository's events, so "follow upstream" can only
-# mean polling, and a poll costs one run entry whether or not anything happened.
-# At six-hourly that is ~120 entries a month against ~15 real builds -- roughly
-# the entire run history of this repository, every month, ~87% of it recording
-# that upstream had not tagged. A comparable project was cited drowning its run
-# list this way. The failure mode of NOT tracking is mild by comparison: nobody
-# is served a broken artifact, someone simply notices later.
-#
-# A human CAN subscribe where a workflow cannot -- upstream's Watch > Custom >
-# Releases, or its releases.atom feed -- so detection stays with the maintainer
-# and this workflow stays a build button. If upstream's cadence settles, a
-# monthly check is the natural first step back toward automation.
-#
-# Why this cannot disturb the stable channel:
-#   - it publishes with prerelease: true, and GitHub's releases/latest (which
-#     update-dsh.sh, install.sh's one-liner and the test harness all resolve
-#     through) excludes prereleases by definition;
-#   - it never touches VERSION and never re-pins the test baseline;
-#   - it ships the runtime + installer only, NOT dsh-termux-patches.tar.gz: the
-#     updater's self-update channel stays stable-only on purpose, so a pre user
-#     running 'dsh update --self' converges back to the stable patch set rather
-#     than tracking upstream twice.
+# Manual pre-release built from upstream deepseek-harness source (never touches
+# `releases/latest` or `dsh-termux-patches.tar.gz`). PR edits run in dry-run.
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'upstream ref to build (blank = its newest release tag)'
+        description: 'upstream ref to build (blank = newest upstream release tag)'
+        required: false
+        default: ''
+      notes:
+        description: 'Optional release notes (blank = RELEASE_NOTES.md)'
         required: false
         default: ''
       dry_run:
-        description: 'build and patch, publish nothing'
+        description: 'Build and verify without publishing'
         required: false
         type: boolean
         default: false
-  # The pull request that changes this workflow (or the build script it drives)
-  # runs it in dry-run, so the pipeline is proven before it can ever publish.
   pull_request:
     paths:
       - '.github/workflows/pre-release.yml'
       - 'packaging/build-runtime.sh'
+      - 'packaging/package-runtime.sh'
 
 permissions:
   contents: read
@@ -61,19 +34,18 @@ concurrency:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04-arm   # arm64 glibc host; the shipped node runs natively
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
     permissions:
-      contents: write           # only exercised by the publish step
+      contents: write
     env:
       UPSTREAM: deepseek-ai/deepseek-harness
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INPUT_REF: ${{ github.event.inputs.ref }}
+      INPUT_NOTES: ${{ github.event.inputs.notes }}
     steps:
       - uses: actions/checkout@v7
 
-      # Publishing is never possible from a pull request, whatever the inputs
-      # say; dry-run is the floor, not the default.
       - name: Resolve mode
         id: mode
         run: |
@@ -84,23 +56,18 @@ jobs:
           echo "publish=$publish" >> "$GITHUB_OUTPUT"
           echo "mode: $([ "$publish" = 1 ] && echo publish || echo dry-run)"
 
-      - name: Resolve the upstream ref to build
+      - name: Resolve upstream ref
         id: target
         run: |
           set -euo pipefail
           if [ -n "${INPUT_REF:-}" ]; then
             echo "ref=$INPUT_REF" >> "$GITHUB_OUTPUT"
-            echo "requested ref: $INPUT_REF"
             exit 0
           fi
-          # Newest first: the releases list is ordered by creation date, and
-          # upstream creates one release per tag. Fall back to the tag list if
-          # it ever stops doing that.
           body="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
             -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/$UPSTREAM/releases?per_page=1" || true)"
-          tag="$(python3 -c "
-          import json,sys
+          tag="$(python3 -c "import json,sys
           try: d=json.loads(sys.argv[1] or '[]')
           except Exception: d=[]
           print(d[0]['tag_name'] if d else '')" "$body")"
@@ -108,14 +75,12 @@ jobs:
             body="$(curl -fsSL -H "Authorization: Bearer $GH_TOKEN" \
               -H "Accept: application/vnd.github+json" \
               "https://api.github.com/repos/$UPSTREAM/tags?per_page=1")"
-            tag="$(python3 -c "
-            import json,sys
+            tag="$(python3 -c "import json,sys
             d=json.loads(sys.argv[1] or '[]')
             print(d[0]['name'] if d else '')" "$body")"
           fi
-          [ -n "$tag" ] || { echo "!! could not resolve an upstream tag"; exit 1; }
+          [ -n "$tag" ] || { echo "!! could not resolve upstream ref" >&2; exit 1; }
           echo "ref=$tag" >> "$GITHUB_OUTPUT"
-          echo "newest upstream tag: $tag"
 
       - name: Checkout upstream
         uses: actions/checkout@v7
@@ -125,31 +90,25 @@ jobs:
           path: upstream
           fetch-depth: 1
 
-      # Tag shape: pre-dsh-<upstream version>-g<sha7>-<project VERSION>.
-      # '+' is not allowed (release.yml's validator, and it becomes a git ref
-      # and an asset path), so the commit rides as g<sha7>, git-describe style.
-      # The pre- prefix also means the stable-channel parsers reject it loudly
-      # instead of mis-parsing it: resolve_release_tag only accepts dsh-*-*-*.
-      - name: Compute the release identity
+      - name: Compute pre-release identity
         id: id
         run: |
           set -euo pipefail
           sha="$(git -C upstream rev-parse --short=7 HEAD)"
           ver="$(node -p "require('./upstream/package.json').version")"
           pv="$(tr -d '[:space:]' < VERSION)"
-          tag="pre-dsh-${ver}-g${sha}-${pv}"
+          node_ver="$(tr -d '[:space:]' < NODE_VERSION)"
+          tag="v${pv}-pre.${sha}"
           case "$tag" in
-            *[!A-Za-z0-9._-]*) echo "!! computed tag '$tag' has illegal characters"; exit 1 ;;
+            *[!A-Za-z0-9._-]*) echo "!! illegal tag: $tag" >&2; exit 1 ;;
           esac
           {
-            echo "sha=$sha"; echo "ver=$ver"; echo "pv=$pv"; echo "tag=$tag"
+            echo "sha=$sha"; echo "ver=$ver"; echo "pv=$pv"
+            echo "node_ver=$node_ver"; echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
-          echo "upstream ${{ steps.target.outputs.ref }} -> $sha (dsh $ver), project $pv"
-          echo "tag: $tag"
+          echo "tag=$tag  upstream=${{ steps.target.outputs.ref }} ($sha, dsh $ver)"
 
-      # Cheap gate, in the spirit of release.yml's: dispatching the same commit
-      # twice must not try to reuse a tag, and must not cost a build to find out.
-      - name: Skip when this commit was already released
+      - name: Skip if tag already released
         id: gate
         run: |
           set -euo pipefail
@@ -157,7 +116,7 @@ jobs:
             -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
             "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ steps.id.outputs.tag }}")"
           if [ "$code" = "200" ]; then
-            echo "::notice::${{ steps.id.outputs.tag }} already exists; nothing to build."
+            echo "::notice::${{ steps.id.outputs.tag }} already exists; skipping."
             echo "build=0" >> "$GITHUB_OUTPUT"
           else
             echo "build=1" >> "$GITHUB_OUTPUT"
@@ -169,14 +128,13 @@ jobs:
           node-version-file: NODE_VERSION
           package-manager-cache: false
 
-      - name: Install pnpm (the version upstream pins)
+      - name: Install pnpm
         if: steps.gate.outputs.build == '1'
         run: |
           set -euo pipefail
           pm="$(node -p "require('./upstream/package.json').packageManager || ''")"
           corepack enable
           if [ -n "$pm" ]; then corepack prepare "$pm" --activate; else npm install -g pnpm; fi
-          pnpm --version
 
       - name: Build and pack upstream
         if: steps.gate.outputs.build == '1'
@@ -185,177 +143,99 @@ jobs:
           set -euo pipefail
           pnpm install --frozen-lockfile
           pnpm run build:official
-          # Two families: dsh itself, and the vendored framework it declares as
-          # a peer (published in its own release sequence, so the registry may
-          # not carry a matching version yet).
           pnpm run release:pack --family dsh --out dist/npm
           pnpm run release:pack --family vendor --out dist/npm-vendor
-          for d in dist/npm dist/npm-vendor; do
-            list="$(ls -1 "$d")"
-            echo "$d: $(grep -c '\.tgz$' <<< "$list") tarballs"
-          done
 
-      # The same script every stable release uses; DSH_SOURCE_TREE swaps only
-      # the "where does dsh come from" step, leaving the node fetch, the patch
-      # application and the marker verification on one code path.
-      - name: Build the runtime (node + packed dsh + patches)
+      - name: Build runtime (node + source dsh + patches)
         if: steps.gate.outputs.build == '1'
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
           DSH_SOURCE_TREE: ${{ github.workspace }}/upstream
         run: bash packaging/build-runtime.sh
 
-      - name: Stage the pre-release assets
+      - name: Stage pre-release artifacts
         if: steps.gate.outputs.build == '1'
-        run: |
-          set -euo pipefail
-          RT="${{ github.workspace }}/dsh-termux"
-          cp packaging/install.sh "$RT/install.sh"
-          mkdir -p "$RT/lib" "$RT/scripts"
-          cp lib/common.sh lib/patches.sh "$RT/lib/"
-          cp scripts/update.sh "$RT/scripts/"
-          rm -rf "$RT/patches"
-          cp -r patches "$RT/patches"
-          cp VERSION "$RT/VERSION"
-          # Android denies link(2) at extract time (the same restriction the
-          # session-persistence patch works around), while tar stores a
-          # hard-linked pair as a hard-link entry — the shipped install.sh once
-          # died mid-extract on the device (pre-dsh-0.1.3-alpha.2-g82a5fd6-1.2.8).
-          # Kept as packaging hygiene: drop any build intermediates a package
-          # might carry, dereference whatever else links, then refuse to ship a
-          # hard-link entry.
-          find "$RT/app/node_modules" -type d -path '*/build/*' \
-            \( -name obj.target -o -name obj -o -name .deps \) -prune \
-            -exec rm -rf {} +
-          ARCHIVE="dsh-termux-runtime.tar.gz"
-          tar --hard-dereference -czf "$ARCHIVE" -C "$RT" node app lib scripts patches install.sh VERSION
-          # Buffered listing: never pipe tar into an early-exiting grep.
-          LIST="$(tar -tvf "$ARCHIVE")"
-          if grep -q ' link to ' <<< "$LIST"; then
-            echo "!! runtime tarball still contains hard-link entries; Android cannot extract them:" >&2
-            grep ' link to ' <<< "$LIST" >&2
-            exit 1
-          fi
-          cp packaging/install.sh ./install.sh
-          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
-          ls -lh "$ARCHIVE"
+        env:
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
+        run: bash packaging/package-runtime.sh stage --no-patchset
 
-      - name: Verify the tarball carries what the installer needs
+      - name: Verify tarball structure
         if: steps.gate.outputs.build == '1'
-        run: |
-          set -euo pipefail
-          source lib/patches.sh
-          want=(node/bin/node app/node_modules/@deepseek-ai/dsh/lib/bin.js install.sh
-                lib/common.sh lib/patches.sh scripts/update.sh VERSION)
-          for entry in "${DSH_PATCH_SET[@]}"; do
-            want+=("patches/${entry%%:*}")
-            rest="${entry#*:}"
-            want+=("app/node_modules/@deepseek-ai/${rest%%:*}")
-          done
-          # Buffered listing, never piped into an early-exiting reader.
-          LIST="$(tar -tzf "$ARCHIVE")"
-          miss=0
-          for f in "${want[@]}"; do
-            grep -qx "$f" <<< "$LIST" || { echo "MISSING: $f"; miss=1; }
-          done
-          [ "$miss" = 0 ] || { echo "FAIL: tarball structure"; exit 1; }
-          echo "OK: $(grep -c '' <<< "$LIST") entries"
+        env:
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
+        run: bash packaging/package-runtime.sh verify
 
       - name: Installer smoke test
         if: steps.gate.outputs.build == '1'
+        env:
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
+        run: bash packaging/package-runtime.sh smoke
+
+      - name: Assemble pre-release body
+        if: steps.gate.outputs.build == '1'
+        shell: bash
         run: |
           set -euo pipefail
-          command -v patchelf >/dev/null 2>&1 || { sudo apt-get update; sudo apt-get install -y patchelf; }
-          if [ ! -e /lib/ld-linux-aarch64.so.1 ]; then
-            LOADER="$(ldconfig -p | awk '/ld-linux-aarch64/{print $NF; exit}')"
-            test -n "$LOADER"; sudo ln -sf "$LOADER" /lib/ld-linux-aarch64.so.1
-          fi
-          T="$(mktemp -d)"
-          mkdir -p "$T/bin" "$T/home"
-          printf '#!/bin/sh\nexit 0\n' > "$T/bin/grun"; chmod +x "$T/bin/grun"
-          PATH="$T/bin:$PATH" HOME="$T/home" GLIBC_PREFIX=/ \
-            bash ./install.sh -y -p "$ARCHIVE" \
-              --prefix "$T/prefix/dsh-termux" --bin "$T/bin2"
-          test -x "$T/prefix/dsh-termux/node/bin/node"
-          test -f "$T/prefix/dsh-termux/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
-          test -x "$T/prefix/dsh-termux/bin/dsh-open"
-          grep -q '^exec ".*node/bin/node" --expose-internals ".*bin\.js" "\$@"' \
-            "$T/prefix/dsh-termux/bin/dsh"
-          test -L "$T/bin2/dsh"
-          echo "OK: installer smoke passed"
+          python3 - <<'PY' > prerelease-body.md
+          import os, re, textwrap
+          from pathlib import Path
 
-      - name: Publish the pre-release
+          notes = os.environ.get("INPUT_NOTES", "").strip()
+          if not notes and Path("RELEASE_NOTES.md").is_file():
+              raw = Path("RELEASE_NOTES.md").read_text(encoding="utf-8")
+              notes = re.sub(r"<!--.*?-->", "", raw, flags=re.S).strip()
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+          tag = os.environ["TAG"]
+          up_ref = os.environ["UP_REF"]
+          up_sha = os.environ["UP_SHA"]
+          dsh_ver = os.environ["DSH_VER"]
+          node_ver = os.environ["NODE_VER"]
+
+          parts = [
+              f"> **预发布预览版（源码构建）**：基于上游 `{up_ref}`（`{up_sha}`）构建，仅供尝鲜测试，不影响稳定通道 `releases/latest`。"
+          ]
+          if notes:
+              parts.append(notes)
+
+          parts.append(textwrap.dedent(f"""\
+              ### 构建信息
+
+              | 组件 | 版本 |
+              |---|---|
+              | dsh-termux | `{tag}` |
+              | `@deepseek-ai/dsh` | `{dsh_ver}`（源码构建 `{up_sha}`） |
+              | Node.js (linux-arm64) | `{node_ver}` |
+
+              ### 安装 / 回退稳定版（Termux arm64）
+
+              ```sh
+              # 安装此预发布版
+              curl -fsSL https://github.com/{repo}/releases/download/{tag}/install.sh | bash -s -- -r {tag} -y
+
+              # 回退到最新稳定版
+              curl -fsSL https://github.com/{repo}/releases/latest/download/install.sh | bash -s -- -y
+              ```
+          """).strip())
+
+          print("\n\n".join(parts))
+          PY
+          cat prerelease-body.md
+        env:
+          TAG: ${{ steps.id.outputs.tag }}
+          UP_REF: ${{ steps.target.outputs.ref }}
+          UP_SHA: ${{ steps.id.outputs.sha }}
+          DSH_VER: ${{ steps.id.outputs.ver }}
+          NODE_VER: ${{ steps.id.outputs.node_ver }}
+
+      - name: Publish pre-release
         if: steps.gate.outputs.build == '1' && steps.mode.outputs.publish == '1'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.id.outputs.tag }}
-          name: ${{ steps.id.outputs.tag }}   # title == tag, as in release.yml
+          name: ${{ steps.id.outputs.tag }} (dsh ${{ steps.id.outputs.ver }} source)
           prerelease: true
-          # Same note format as release.yml: one physical line per paragraph,
-          # no hard wrapping mid-sentence, nothing that only maintainers need.
-          body: |
-            ## Pre-release — built from upstream source, not from npm
-
-            > **This is not the stable channel.** It is built from
-            > `${{ env.UPSTREAM }}` at `${{ steps.target.outputs.ref }}`
-            > (`${{ steps.id.outputs.sha }}`), which is typically **ahead of the
-            > npm release** the stable artifacts bundle. Expect upstream
-            > breaking changes. Install it only if you want to test that.
-
-            - upstream ref: `${{ steps.target.outputs.ref }}` -> `${{ steps.id.outputs.sha }}`
-            - dsh version: **${{ steps.id.outputs.ver }}** (built from source)
-            - project version: **${{ steps.id.outputs.pv }}** (`VERSION`)
-            - all Android patches from `DSH_PATCH_SET` applied and verified
-            - assets: runtime tarball + `install.sh` only — deliberately no `dsh-termux-patches.tar.gz`, so `dsh update --self` keeps refreshing from the stable channel
-
-            ### Install (Termux, arm64)
-
-            Once per device, if glibc is not there yet:
-
-            ```sh
-            pkg install glibc-repo && pkg install glibc glibc-runner
-            ```
-
-            Then, in a directory that holds no other runtime tarball:
-
-            ```sh
-            mkdir -p ~/dsh-pre && cd ~/dsh-pre
-            curl -fLO https://github.com/${{ github.repository }}/releases/download/${{ steps.id.outputs.tag }}/install.sh
-            curl -fLO https://github.com/${{ github.repository }}/releases/download/${{ steps.id.outputs.tag }}/dsh-termux-runtime.tar.gz
-            bash install.sh -y -p dsh-termux-runtime.tar.gz
-            ```
-
-            Or let the installer fetch this exact release — `DSH_RELEASE` selects it; without it the installer resolves `latest`, which by definition never points at a pre-release:
-
-            ```sh
-            curl -fsSL https://github.com/${{ github.repository }}/releases/download/${{ steps.id.outputs.tag }}/install.sh \
-              | DSH_RELEASE=${{ steps.id.outputs.tag }} bash -s -- -y
-            ```
-
-            Open a new shell, then check what you got:
-
-            ```sh
-            dsh --version        # ${{ steps.id.outputs.ver }}
-            dsh web --port 3080
-            ```
-
-            Installing rewrites `~/.local/opt/dsh-termux` (wiped and re-extracted), the `dsh` symlink in `~/.local/bin`, and one `# dsh-termux` PATH line in `~/.bashrc`. It never reads or writes `~/.dsh`, so sessions and settings survive both directions — but a newer dsh may write session records an older dsh will not read back.
-
-            ### Going back to stable
-
-            ```sh
-            cd ~ && rm -rf ~/dsh-pre     # see the caveat below
-            curl -fsSL https://github.com/${{ github.repository }}/releases/latest/download/install.sh | bash -s -- -y
-            dsh --version
-            ```
-
-            `releases/latest` excludes pre-releases by definition, so that one-liner always lands on stable — no flag, no tag to remember.
-
-            **Caveat that bites exactly here:** without `-p`, `install.sh` first looks for a `*-runtime.tar.gz` **next to itself**, and under `curl | bash` that means the current directory. Run the rollback from a directory with no leftover pre tarball, or the installer will unpack that tarball again instead of the stable one it downloaded.
-
-            ### Updating from here
-
-            `dsh update -t <npm dist-tag> -y` follows npm, and `dsh update --self -y` refreshes the updater and patch set from the **latest stable** release — so a pre install converges back to the stable channel rather than tracking upstream twice. Neither one re-downloads this pre-release: to move to a newer pre, install it the same way you installed this one.
+          body_path: prerelease-body.md
           files: |
             ${{ env.ARCHIVE }}
             install.sh
@@ -366,14 +246,7 @@ jobs:
           set -euo pipefail
           {
             echo "### pre-release (${{ github.event_name }})"
-            echo
-            echo "- upstream ref: \`${{ steps.target.outputs.ref }}\` -> \`${{ steps.id.outputs.sha }}\`"
-            echo "- computed tag: \`${{ steps.id.outputs.tag }}\`"
-            if [ "${{ steps.gate.outputs.build }}" != "1" ]; then
-              echo "- outcome: **skipped**, that commit is already released"
-            elif [ "${{ steps.mode.outputs.publish }}" = "1" ]; then
-              echo "- outcome: built and published as a pre-release"
-            else
-              echo "- outcome: **dry run** — built and patched, published nothing"
-            fi
+            echo "- upstream: \`${{ steps.target.outputs.ref }}\` (\`${{ steps.id.outputs.sha }}\`, dsh \`${{ steps.id.outputs.ver }}\`)"
+            echo "- tag: \`${{ steps.id.outputs.tag }}\`"
+            echo "- publish: \`${{ steps.mode.outputs.publish }}\`"
           } >> "$GITHUB_STEP_SUMMARY"

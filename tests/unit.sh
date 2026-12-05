@@ -174,3 +174,14 @@ DSH_PROD_HOME="$ST_PROD" DSH_STAGING_HOME="$ST_HOME" DSH_STAGING_DIR="$ST_RT" DS
   bash "$REPO/scripts/staging.sh" clean --all >/dev/null
 [ ! -d "$ST_HOME" ] || fail "staging clean --all did not remove STAGING_HOME"
 echo "OK: scripts/staging.sh (sync-creds 0600 one-way isolation + clean)"
+
+# --- 7. packaging/install.sh & scripts/update.sh CLI contracts --------------
+inst_help="$(bash "$REPO/packaging/install.sh" -h)"
+for opt in -y --yes -r --release -p --package --prefix --bin -h --help; do
+  grep -qF -- "$opt" <<< "$inst_help" || fail "install.sh -h missing $opt"
+done
+# install.sh must never auto-hijack a leftover *-runtime.tar.gz in $PWD
+if grep -q '\*-runtime\.tar\.gz' "$REPO/packaging/install.sh"; then
+  fail "install.sh still auto-scans for *-runtime.tar.gz in PWD"
+fi
+echo "OK: packaging/install.sh CLI contract (no silent PWD tarball hijack)"
