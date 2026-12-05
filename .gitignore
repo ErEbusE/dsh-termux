@@ -16,11 +16,13 @@ dsh-termux-patches.tar.gz
 .review*/
 .review-seed.diff
 
-# OS / editor
+# OS / editor / Python cache
 .DS_Store
 *.swp
 .idea/
 .vscode/
+__pycache__/
+*.pyc
 
 # Legacy alias that the original AGENTS.md ignore also covered
 AGENT.md
