@@ -1,0 +1,18 @@
+diff --git a/dsh-sandbox-local/lib/index.js b/dsh-sandbox-local/lib/index.js
+index 8820a6d..26ff726 100644
+--- a/dsh-sandbox-local/lib/index.js
++++ b/dsh-sandbox-local/lib/index.js
+@@ -44,7 +44,12 @@ function bwrapProfileArgs(policy) {
+ */
+ function landlockProfileArgs(policy) {
+ 	const readWrite = ["/dev/null"];
+-	if (policy.mode === "workspace-write") readWrite.push("/tmp", ...workspaceWritableRoots(policy));
++	// dsh-termux-landlock-tmpdir: Termux points TMPDIR at $PREFIX/tmp, a real
++	// directory distinct from the OS-owned /tmp the stock grant assumes; without
++	// os.tmpdir() in the readWrite list, workspace-write denies every
++	// mktemp-family call on Android. Rules bind to inodes at exec time, so the
++	// grant cannot be widened by env changes inside the sandbox.
++	if (policy.mode === "workspace-write") readWrite.push("/tmp", tmpdir(), ...workspaceWritableRoots(policy));
+ 	return grantArgs({
+ 		readOnly: ["/"],
+ 		readWrite

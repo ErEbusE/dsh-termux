@@ -1,0 +1,36 @@
+diff --git a/dsh-session-persistence-sqlite/lib/index.js b/dsh-session-persistence-sqlite/lib/index.js
+index 183905e..c1c2222 100644
+--- a/dsh-session-persistence-sqlite/lib/index.js
++++ b/dsh-session-persistence-sqlite/lib/index.js
+@@ -1113,7 +1113,16 @@ async function archiveSession(directory, header, inheritedCount, history, eventC
+ 		/* v8 ignore start -- Windows uses write-through MoveFileExW instead of link and directory fsync. */
+ 		if (process.platform === "win32") await publishNewFileWin32(staging, destination);
+ 		else {
+-			await link(staging, destination);
++			try {
++				await link(staging, destination);
++			} catch (linkError) {
++				const errno = linkError && typeof linkError === "object" && "code" in linkError ? linkError.code : void 0;
++				if (errno !== void 0 && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP"].includes(errno)) {
++					// dsh-termux-sqlite-link-fallback: Android SELinux forbids hard links
++					// in app-private storage; fall back to same-directory rename().
++					await rename(staging, destination);
++				} else throw linkError;
++			}
+ 			try {
+ 				const parent = await open(directory, "r");
+ 				try {
+@@ -3290,7 +3299,12 @@ var SqliteSessionPersistence = class extends SessionPersistence {
+ 				if (process.platform === "win32") await publishNewFileWin32(temporary, path);
+ 				else await link(temporary, path);
+ 			} catch (error) {
+-				if (error !== null && typeof error === "object" && "code" in error && error.code === "EEXIST") this.readMarker(await readFile(path, "utf8"), path, id);
++				const errno = error !== null && typeof error === "object" && "code" in error ? error.code : void 0;
++				if (errno !== void 0 && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP"].includes(errno)) {
++					// dsh-termux-sqlite-link-fallback: Android SELinux forbids hard links;
++					// publish the route marker with same-directory rename() instead.
++					await rename(temporary, path);
++				} else if (errno === "EEXIST") this.readMarker(await readFile(path, "utf8"), path, id);
+ 				else throw error;
+ 			}
+ 			await this.syncDirectory();

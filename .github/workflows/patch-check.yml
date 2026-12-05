@@ -40,7 +40,7 @@ on:
   pull_request:
     paths:
       - 'patches/**'
-      - 'scripts/patch-lib.sh'
+      - 'lib/patches.sh'
       # The boot smoke runs under this Node; a version bump must be re-smoked.
       - 'NODE_VERSION'
       # A VERSION bump means this branch is about to cut a release: verify the
@@ -51,7 +51,7 @@ on:
     branches: [main]
     paths:
       - 'patches/**'
-      - 'scripts/patch-lib.sh'
+      - 'lib/patches.sh'
       - 'NODE_VERSION'
       - '.github/workflows/patch-check.yml'
   workflow_dispatch:
@@ -104,23 +104,13 @@ jobs:
       - name: Apply patches to node_modules lib files
         run: |
           set -euo pipefail
-          source scripts/patch-lib.sh
+          source lib/patches.sh
           dsh_apply_patch_set "$GITHUB_WORKSPACE/work" "$GITHUB_WORKSPACE/patches"
-
-      # dsh >= 0.1.3 imports flock(2) from fs-ext (no prebuilds, node-gyp);
-      # --ignore-scripts leaves it unbuilt and the boot smoke below dies in the
-      # plugin loader. The runner has the toolchain, so build here. The registry
-      # and packaging live in the reusable action (scripts/common.sh underneath).
-      - name: Build native addons without prebuilds
-        uses: ./.github/actions/build-natives
-        with:
-          work-dir: ${{ github.workspace }}/work
-          node-bin: node
 
       - name: Verify patched markers present
         run: |
           set -euo pipefail
-          source scripts/patch-lib.sh
+          source lib/patches.sh
           # The verified list derives from DSH_PATCH_SET (the single registry):
           # every entry applicable to the installed dsh version must show its
           # marker. Conditional entries whose precondition is absent are
@@ -143,7 +133,7 @@ jobs:
       - name: Regression guard (silent git-apply skip must fail)
         run: |
           set -euo pipefail
-          source scripts/patch-lib.sh
+          source lib/patches.sh
           entry="${DSH_PATCH_SET[0]}"
           patch="${entry%%:*}"; rest="${entry#*:}"; rel="${rest%%:*}"
           probe="$RUNNER_TEMP/probe"

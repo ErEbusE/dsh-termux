@@ -29,7 +29,7 @@ pkg install glibc-repo
 pkg install glibc glibc-runner
 git clone https://github.com/ErEbusE/dsh-termux.git
 cd dsh-termux
-bash scripts/00-setup.sh        # add -y to auto-accept every prompt
+bash scripts/setup.sh           # add -y to auto-accept every prompt
 ```
 
 Option B resolves dsh from npm at install time (whatever is published right then); Option A ships the release-time snapshot. Both end up with the same layout and the same bundled updater.
@@ -64,7 +64,7 @@ downloading a new npm package.
 | `-v, --version VER` | install an exact version directly (e.g. `0.1.1-rc.2`), no version menu |
 | `-y, --yes` | auto-accept every prompt |
 | `--self` | refresh the updater + patch set from the latest release and apply it to the installed dsh (no npm update; `-t`/`-v` are ignored) |
-| `--patch-set PATH` | use a local patch set (a directory or `.tar.gz` with `scripts/` + `patches/` + `VERSION`) instead of downloading; implies `--self` and works offline |
+| `--patch-set PATH` | use a local patch set (a directory or `.tar.gz` with `lib/` + `scripts/update.sh` + `patches/` + `VERSION`) instead of downloading; implies `--self` and works offline |
 | `--force` | with `--self`/`--patch-set`: re-apply even when the machinery is already current |
 | (no `-t`/`-v`) | interactive version menu, Enter defaults to `latest` |
 
@@ -72,13 +72,13 @@ downloading a new npm package.
 
 ## What installation changes — and how to uninstall
 
-Installation touches exactly three places: it unpacks the self-contained runtime (Node + patched dsh + updater) into `~/.local/opt/dsh-termux-runtime/`, symlinks the `dsh` command at `~/.local/bin/dsh`, and appends one PATH line tagged `# dsh-termux` at the end of `~/.bashrc`. dsh's own data (config, sessions) is separate, under `~/.dsh/`.
+Installation touches exactly three places: it unpacks the self-contained runtime (Node + patched dsh + launcher + updater) into `~/.local/opt/dsh-termux/`, symlinks the `dsh` command at `~/.local/bin/dsh`, and appends one PATH line tagged `# dsh-termux` at the end of `~/.bashrc`. dsh's own data (config, sessions) is separate, under `~/.dsh/`.
 
 Uninstall — remove the files:
 
 ```sh
 rm ~/.local/bin/dsh
-rm -rf ~/.local/opt/dsh-termux-runtime
+rm -rf ~/.local/opt/dsh-termux
 rm -rf ~/.dsh    # dsh's data (config/sessions); only if you don't need it — double-check first
 ```
 
@@ -96,7 +96,7 @@ A newly published dsh changed the patched files. This is the intended safety sto
 Runtimes from releases before 1.1.0 have no wrapper shortcut: run the bundled updater directly — `bash ~/.local/opt/dsh-termux-runtime/scripts/update-dsh.sh -t next -y`. From 1.1.0+ the `dsh update` shortcut keeps itself current; runtimes from before 1.2.1 also lack the automatic patch-set refresh (updates proceed on the old set, with a notice), and a fresh Option A install brings them fully current.
 
 **Where is my data?**
-dsh data lives in `~/.dsh/` (upstream default); this project's runtime in `~/.local/opt/dsh-termux-runtime/`.
+dsh data lives in `~/.dsh/` (upstream default); this project's runtime in `~/.local/opt/dsh-termux/`.
 
 ## Contributing
 
@@ -106,28 +106,34 @@ Issues and PRs are welcome. The contributor workflow — testing gates (sandbox 
 
 ```
 dsh-termux/
+├─ lib/                      shared shell libraries (reused by scripts, packaging & CI)
+│   ├─ common.sh             direct-exec Node, wrapper & $BROWSER opener, SemVer/floor
+│   └─ patches.sh            DSH_PATCH_SET registry & idempotent git-apply helpers
+├─ scripts/                  Termux install & maintenance pipeline
+│   ├─ setup.sh              Option B entry: env config, drives the pipeline below
+│   ├─ install-node.sh       fetch Node, point its ELF interpreter at Termux glibc
+│   ├─ install-dsh.sh        npm install @deepseek-ai/dsh (--ignore-scripts) into app/
+│   ├─ apply-patches.sh      apply & verify Android patches against app/node_modules
+│   ├─ wire-launcher.sh      generate bin/dsh + bin/dsh-open, symlink & PATH setup
+│   ├─ update.sh             updater: version switch + re-patch + --self refresh
+│   └─ staging.sh            isolated staging environment (`dsh-staging`, `~/.dsh-staging`)
+├─ packaging/                CI / release build & installer tooling (arm64 Linux)
+│   ├─ build-runtime.sh      builds the runtime tree (node/ + app/ + patches + smoke)
+│   ├─ build-patchset.sh     packs dsh-termux-patches.tar.gz for `dsh update --self`
+│   ├─ package-runtime.sh    stages, verifies, and smokes release & candidate tarballs
+│   ├─ require-free-tag.sh   pre/post-build release tag collision guard
+│   └─ install.sh            self-contained installer (release asset + inside tarball)
 ├─ patches/                  Android patches (over dsh's compiled npm lib files)
-├─ scripts/                  install/update pipeline (runs on Termux)
-│   ├─ 00-setup.sh           Option B entry: env config, drives 01→04
-│   ├─ 01-setup-glibc-node.sh   fetch Node, point its ELF interpreter at glibc
-│   ├─ 02-install-dsh.sh / 03-apply-patches.sh / 04-run-web.sh
-│   ├─ update-dsh.sh         updater: version switch + re-patch + wrapper rewrite
-│   └─ common.sh / patch-lib.sh  shared helpers (wrapper & $BROWSER generators,
-│                                patch registry; reused by CI)
-├─ build/                    CI / offline build tooling (arm64 Linux)
-│   ├─ build-runtime.sh      builds the release tarball (node + dsh + patches + verify)
-│   └─ install.sh            self-contained installer (release asset + inside the tarball)
-├─ .github/workflows/        CI: static gate (verify) + npm patch canary (patch-check)
-│                            + stable releases + source-built pre-releases
-├─ .test-install/            sandboxed test harness: six routes + serve.sh checklist
-├─ VERSION / NODE_VERSION    project release number (X.Y.Z; tags are dsh-<dsh>-<VERSION>) / Node version the runtime is built with
+├─ tests/                    lightweight test suite: run.sh (static, unit, patch-matrix, docs, probes)
+├─ .github/workflows/        CI: verify + patch-check + candidate-artifact + release + pre-release
+├─ VERSION / NODE_VERSION    project release number / Node.js LTS version bundled in runtime
 ├─ README.md / README.zh-CN.md   user docs: install / update / uninstall
 ├─ PATCHES.md                single index of all fixes & adaptations + patch mechanics
-├─ CONTRIBUTING.md           contributor workflow: testing gates, CI, releases
-└─ AGENTS.md                 AI-agent protocol (testing truth-claims, sandbox boundary)
+├─ CONTRIBUTING.md           contributor workflow: testing, CI, releases
+└─ AGENTS.md                 AI-agent protocol
 ```
 
-> Runtime artifacts (`node/`, `work/`, `downloads/`) are built outside this repository, under `~/.local/opt/dsh-termux-runtime/`.
+> Installed runtime layout under `~/.local/opt/dsh-termux/`: `bin/` (`dsh`, `dsh-open`), `node/`, `app/` (`package.json`, `node_modules/`), `lib/`, `scripts/update.sh`, `patches/`, `cache/`, and `VERSION`.
 
 ## Availability statement
 

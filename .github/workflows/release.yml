@@ -20,7 +20,7 @@ on:
         required: false
         default: ''
   push:
-    branches: [main]
+    branches: [release]
 
 # Two release builds running at once would race on the same tag/release.
 concurrency:
@@ -65,21 +65,18 @@ jobs:
           echo "node_version=${INPUT_NODE_VERSION:-$(tr -d '[:space:]' < NODE_VERSION)}" >> "$GITHUB_OUTPUT"
           echo "project_version=$(tr -d '[:space:]' < VERSION)" >> "$GITHUB_OUTPUT"
 
-      # Cheap gate before the ~16-minute build. A push releases only when the
-      # project VERSION changed since the latest published release; upstream
-      # moving under an unchanged VERSION is a manual dispatch (CONTRIBUTING
-      # "Releases and versioning"). Everything here is seconds (registry JSON
-      # + gh). Comparing the *bundled dsh version* instead made every push try
-      # to re-release the npm-latest bundle whenever the newest release had
-      # been published from another channel — and then fail on the tag it had
-      # already created.
-      - name: Skip release when nothing changed
-        id: gate
+      # Pre-resolve the npm spec (seconds) so we can reject an already-existing
+      # release tag BEFORE paying for the ~15-minute runtime build. A push to
+      # the `release` branch always intends to publish — no VERSION-unchanged
+      # skip gate is needed here (`main` never triggers this workflow).
+      - name: Pre-resolve dsh version & reject existing tag
+        id: precheck
         shell: bash
+        env:
+          SPEC: ${{ steps.resolve.outputs.dsh_spec }}
+          PV: ${{ steps.resolve.outputs.project_version }}
         run: |
           set -euo pipefail
-          VERSION="$(tr -d '[:space:]' < VERSION)"
-          SPEC="${{ steps.resolve.outputs.dsh_spec }}"
           RESOLVED="$(python3 - "$SPEC" <<'PYEOF'
           import json, sys, urllib.request, urllib.parse
           spec = sys.argv[1]
@@ -89,7 +86,6 @@ jobs:
           else:
               want = 'latest'  # bare @deepseek-ai/dsh means latest, per npm
           try:
-              # Scoped packages: the packument path requires %2F per scope (@deepseek-ai%2Fdsh).
               url = 'https://registry.npmjs.org/@' + urllib.parse.quote(pkg, safe='')
               with urllib.request.urlopen(url, timeout=20) as r:
                   m = json.load(r)
@@ -97,56 +93,19 @@ jobs:
               print(''); raise SystemExit
           if want in m.get('versions', {}): print(want)
           elif want in m.get('dist-tags', {}): print(m['dist-tags'][want])
-          else: print('')  # semver range etc.: cannot pre-resolve, let the build decide
+          else: print('')
           PYEOF
           )"
-          LAST_TAG="$(gh release view --json tagName --jq .tagName 2>/dev/null || true)"
-          echo "VERSION=$VERSION  spec=$SPEC  resolved=${RESOLVED:-<unresolvable>}  last=$LAST_TAG"
-          # Exposed for the pre-build tag guard below; empty when the spec is a
-          # semver range, where only the build can name the bundled dsh.
-          echo "dsh_preresolved=$RESOLVED" >> "$GITHUB_OUTPUT"
-          if [ -z "$LAST_TAG" ]; then
-            echo "No previous release; proceeding."
-            echo "changed=1" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          LAST_VER="${LAST_TAG##*-}"
-          LAST_DSH="${LAST_TAG#dsh-}"; LAST_DSH="${LAST_DSH%-$LAST_VER}"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            echo "::notice::Manual dispatch; proceeding (VERSION $VERSION, latest release $LAST_TAG)."
-            echo "changed=1" >> "$GITHUB_OUTPUT"
-          elif [ "$VERSION" = "$LAST_VER" ]; then
-            echo "::notice::VERSION $VERSION is already released as $LAST_TAG; skipping (a push releases only on a VERSION change)."
-            echo "::notice::To release anyway (e.g. upstream dsh moved), dispatch this workflow manually."
-            echo "changed=0" >> "$GITHUB_OUTPUT"
-          else
-            echo "Changed: VERSION $VERSION (latest release $LAST_TAG); proceeding."
-            echo "changed=1" >> "$GITHUB_OUTPUT"
-          fi
-
-      # Refuse a doomed run in seconds instead of after the ~16-minute build.
-      # The tag this run would create is predictable whenever the spec is a
-      # dist-tag or an exact version (the gate resolved it); a semver range is
-      # not, and falls through to the authoritative guard in "Resolve release
-      # tag" once the build has named the bundled dsh.
-      - name: Reject an existing release tag before the build
-        if: steps.gate.outputs.changed == '1'
-        shell: bash
-        env:
-          PRERESOLVED: ${{ steps.gate.outputs.dsh_preresolved }}
-          SPEC: ${{ steps.resolve.outputs.dsh_spec }}
-          PV: ${{ steps.resolve.outputs.project_version }}
-        run: |
-          set -euo pipefail
+          echo "VERSION=$PV  spec=$SPEC  resolved=${RESOLVED:-<unresolvable>}"
           if [ -n "$INPUT_TAG" ]; then
             TAG="$INPUT_TAG"
-          elif [ -n "$PRERESOLVED" ]; then
-            TAG="dsh-${PRERESOLVED}-${PV}"
+          elif [ -n "$RESOLVED" ]; then
+            TAG="dsh-${RESOLVED}-${PV}"
           else
             echo "note: spec '$SPEC' is not pre-resolvable; the post-build tag guard still applies."
             exit 0
           fi
-          bash .github/scripts/require-free-tag.sh "$TAG"
+          bash packaging/require-free-tag.sh "$TAG"
           echo "pre-build tag check passed: $TAG is free"
 
       - name: Check build prerequisites
@@ -155,39 +114,32 @@ jobs:
           git --version
           curl --version | head -1
 
-      - name: Build runtime (node + work + patches)
-        if: steps.gate.outputs.changed == '1'
+      - name: Build runtime (node + app + patches)
         env:
-          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux-runtime
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
           DSH_NODE_VERSION: ${{ steps.resolve.outputs.node_version }}
           DSH_DSH_VERSION: ${{ steps.resolve.outputs.dsh_spec }}
         run: |
-          bash build/build-runtime.sh
+          bash packaging/build-runtime.sh
 
       # Read back what actually got installed — the request spec ("@...@latest")
       # may resolve to anything at build time, and the release page should state
       # the real thing.
       - name: Resolve bundled dsh version
-        if: steps.gate.outputs.changed == '1'
         id: dshver
         run: |
           set -euo pipefail
-          RT="${{ github.workspace }}/dsh-termux-runtime"
-          DSH_RESOLVED="$("$RT/node/bin/node" -p "require('$RT/work/node_modules/@deepseek-ai/dsh/package.json').version")"
+          RT="${{ github.workspace }}/dsh-termux"
+          DSH_RESOLVED="$("$RT/node/bin/node" -p "require('$RT/app/node_modules/@deepseek-ai/dsh/package.json').version")"
           echo "Bundled dsh: $DSH_RESOLVED (requested spec: ${{ steps.resolve.outputs.dsh_spec }})"
           echo "dsh_resolved=$DSH_RESOLVED" >> "$GITHUB_OUTPUT"
           echo "project_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
 
       # Tag = explicit override, or dsh-<bundled dsh version>-<VERSION>.
       # Guards: the exact tag must not already exist (hard error — re-releasing
-      # the same combination means VERSION was forgotten); the same guard ran
-      # pre-build on the predictable tag, and require-free-tag.sh is its single
-      # home. A VERSION that is
-      # not newer than the last released one is only a warning, because a
-      # legitimate release can keep VERSION while the bundled dsh version
-      # changed (upstream moved; VERSION stayed).
+      # the same combination means VERSION was forgotten); require-free-tag.sh is
+      # its single home.
       - name: Resolve release tag
-        if: steps.gate.outputs.changed == '1'
         id: tag
         run: |
           set -euo pipefail
@@ -200,7 +152,7 @@ jobs:
             TAG="dsh-${DSH}-${PV}"
             echo "Tag derived from bundled dsh ${DSH} + VERSION ${PV}: $TAG"
           fi
-          bash .github/scripts/require-free-tag.sh "$TAG"
+          bash packaging/require-free-tag.sh "$TAG"
           MAX_SEMVER="$(git ls-remote --tags origin 'refs/tags/dsh-*-*' 2>/dev/null \
             | awk '{print $2}' | sed 's|refs/tags/dsh-||' | awk -F- '{print $NF}' \
             | sort -V | tail -1)"
@@ -217,14 +169,7 @@ jobs:
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
-      # Optional free-form notes from the dispatch form, formatted as a "Notes"
-      # section and injected into the release body via RELEASE_NOTES (empty when
-      # not provided). The blank line that separates the section from what
-      # precedes it lives IN the value, so the body can end right after its last
-      # paragraph: with no notes the substitution leaves nothing behind — not a
-      # run of empty lines above the auto-generated "What's Changed".
       - name: Prepare release notes
-        if: steps.gate.outputs.changed == '1'
         run: |
           set -euo pipefail
           if [ -z "$INPUT_NOTES" ]; then
@@ -241,146 +186,24 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Stage release tarball
-        if: steps.gate.outputs.changed == '1'
         shell: bash
-        run: |
-          set -euo pipefail
-          RT="${{ github.workspace }}/dsh-termux-runtime"
-          # The tarball is self-contained: runtime + installer + everything the
-          # embedded updater needs (its own helpers and the patch files). The
-          # repo-relative layout is preserved so update-dsh.sh works unmodified;
-          # install.sh sources scripts/common.sh out of this very tarball, so the
-          # helper set must match scripts/ exactly.
-          cp build/install.sh "$RT/install.sh"
-          mkdir -p "$RT/scripts"
-          cp scripts/update-dsh.sh scripts/common.sh scripts/patch-lib.sh "$RT/scripts/"
-          cp -r patches "$RT/patches"
-          # The runtime's own project version: the bundled updater compares it
-          # with the latest release to warn when the shipped PATCH SET is
-          # outdated (new patches ship in new project releases, not via npm).
-          cp VERSION "$RT/VERSION"
-          # Fixed asset name so /releases/latest/download/<name> works for the
-          # curl|bash install path.
-          ARCHIVE="dsh-termux-runtime.tar.gz"
-          tar -czf "$ARCHIVE" -C "$RT" node work install.sh scripts patches VERSION
-          # Lightweight patch-set asset: the updater's self-update channel.
-          # 40KB vs the 100MB runtime tarball — refreshing the updater +
-          # patches + VERSION must not cost a full-runtime download. The member
-          # list lives in build/build-patchset.sh (also used locally and by
-          # --patch-set), so the release and a test package cannot drift apart.
-          PATCH_ARCHIVE="dsh-termux-patches.tar.gz"
-          bash build/build-patchset.sh -r "$RT" -o "$PATCH_ARCHIVE"
-          # Keep a standalone copy of the installer as its own asset too.
-          cp build/install.sh ./install.sh
-          echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
-          echo "PATCH_ARCHIVE=$PATCH_ARCHIVE" >> "$GITHUB_ENV"
-          echo "Built: $ARCHIVE + $PATCH_ARCHIVE"
-          ls -lh "$ARCHIVE" "$PATCH_ARCHIVE"
-
-      # Prebuilt native addons asset (only when this dsh needs any): the
-      # device-side overlay (update-dsh.sh / 02-install-dsh.sh) fetches it,
-      # because Termux has no glibc toolchain to run node-gyp.
-      - name: Build prebuilt native addons asset
-        if: steps.gate.outputs.changed == '1'
-        id: natives
-        uses: ./.github/actions/build-natives
-        with:
-          work-dir: ${{ github.workspace }}/dsh-termux-runtime/work
-          node-bin: ${{ github.workspace }}/dsh-termux-runtime/node/bin/node
+        env:
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
+        run: bash packaging/package-runtime.sh stage
 
       - name: Verify tarball structure
-        if: steps.gate.outputs.changed == '1'
         shell: bash
-        run: |
-          set -euo pipefail
-          want=(
-            node/bin/node
-            work/node_modules/@deepseek-ai/dsh/lib/bin.js
-            install.sh
-            scripts/update-dsh.sh
-            scripts/common.sh
-            scripts/patch-lib.sh
-          )
-          # Patch files AND their target libs derive from DSH_PATCH_SET — the
-          # single registry in scripts/patch-lib.sh — so adding a patch needs
-          # no edit here; a patch declared but not packaged still fails below.
-          # A CONDITIONAL entry (4th field) whose target lib is absent from
-          # THIS bundle is inapplicable there — the same [ -f ] gate as
-          # dsh_patch_applicable (0.1.2-rc.1 ships no
-          # dsh-session-persistence-jsonl/lib/worker.cjs) — so it is not
-          # demanded. Mandatory entries keep demanding their target: a
-          # missing file is version drift and must fail the release.
-          source "$GITHUB_WORKSPACE/scripts/patch-lib.sh"
-          for entry in "${DSH_PATCH_SET[@]}"; do
-            want+=("patches/${entry%%:*}")
-            IFS=: read -r _ rel _ precondition _ <<<"$entry"
-            target="work/node_modules/@deepseek-ai/$rel"
-            if [ -n "$precondition" ] && [ ! -f "$GITHUB_WORKSPACE/dsh-termux-runtime/$target" ]; then
-              echo "skip (conditional patch target absent from this bundle): $rel"
-              continue
-            fi
-            want+=("$target")
-          done
-          # Read the listing once, then match in memory. Do NOT pipe tar directly
-          # into `grep -q`: grep exits on the first match, the pipe closes and
-          # tar dies with SIGPIPE (141), and with `-o pipefail` that fails the
-          # pipeline — a phantom "MISSING" on large (200MB) archives.
-          LIST="$(tar -tzf "$ARCHIVE")"
-          miss=0
-          for f in "${want[@]}"; do
-            if ! grep -qx "$f" <<< "$LIST"; then
-              echo "MISSING from tarball: $f"; miss=1
-            fi
-          done
-          [ "$miss" = 0 ] || { echo "FAIL: tarball structure"; exit 1; }
-          echo "OK: tarball has node + dsh + installer + updater + patches ($(grep -c '' <<< "$LIST") entries)"
+        env:
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
+        run: bash packaging/package-runtime.sh verify
 
-      # Smoke the shipped installer on this arm64 host: a stub `grun` satisfies
-      # its preflight (the wrapper is never executed here), a temp HOME keeps
-      # ~/.bashrc untouched, and temp prefix/bin prove the full unpack+wire-up.
-      # The browser-handoff fix makes install.sh reconfigure Node's ELF
-      # interpreter on the device; on this glibc host that needs patchelf and a
-      # loader the script's probe can find, so install patchelf and expose
-      # /lib/ld-linux-aarch64.so.1 (node ships with exactly that interpreter, so
-      # the configure step short-circuits as "already configured").
       - name: Installer smoke test
-        if: steps.gate.outputs.changed == '1'
         shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v patchelf >/dev/null 2>&1; then
-            sudo apt-get update
-            sudo apt-get install -y patchelf
-          fi
-          if [ ! -e /lib/ld-linux-aarch64.so.1 ]; then
-            LOADER="$(ldconfig -p | awk '/ld-linux-aarch64/{print $NF; exit}')"
-            test -n "$LOADER"
-            sudo ln -sf "$LOADER" /lib/ld-linux-aarch64.so.1
-          fi
-          T="$(mktemp -d)"
-          mkdir -p "$T/bin" "$T/home" "$T/prefix-parent"
-          printf '#!/bin/sh\nexit 0\n' > "$T/bin/grun"
-          chmod +x "$T/bin/grun"
-          PATH="$T/bin:$PATH" HOME="$T/home" GLIBC_PREFIX=/ \
-            bash ./install.sh -y -p "$ARCHIVE" \
-              --prefix "$T/prefix/dsh-termux-runtime" --bin "$T/bin2"
-          test -x "$T/prefix/dsh-termux-runtime/node/bin/node"
-          test -f "$T/prefix/dsh-termux-runtime/work/node_modules/@deepseek-ai/dsh/lib/bin.js"
-          test -f "$T/prefix/dsh-termux-runtime/install.sh"
-          test -f "$T/prefix/dsh-termux-runtime/scripts/update-dsh.sh"
-          # Browser-handoff fix: the wrapper must exec Node DIRECTLY (not via
-          # grun), or /proc/self/exe — process.execPath — becomes the loader.
-          grep -q '^exec ".*node/bin/node" --expose-internals ".*bin\.js" "\$@"' \
-            "$T/prefix/dsh-termux-runtime/work/dsh"
-          if grep -q 'exec grun' "$T/prefix/dsh-termux-runtime/work/dsh"; then
-            echo "FAIL: wrapper routes Node through grun (breaks process.execPath)"; exit 1
-          fi
-          test -L "$T/bin2/dsh"
-          grep -q "# dsh-termux" "$T/home/.bashrc"
-          echo "OK: installer smoke passed"
+        env:
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
+        run: bash packaging/package-runtime.sh smoke
 
       - name: Create GitHub Release
-        if: steps.gate.outputs.changed == '1'
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
@@ -409,7 +232,7 @@ jobs:
 
             Release tags are `dsh-<bundled dsh version>-<project VERSION>`.
 
-            The runtime tarball is self-contained: it bundles the installer, `update-dsh.sh` (+ its helpers) and the patch files, so you can keep following upstream dsh without cloning this repository.
+            The runtime tarball is self-contained: it bundles the installer, `scripts/update.sh`, `lib/` helpers, and the patch files, so you can keep following upstream dsh without cloning this repository.
 
             ### Compatibility note
             This release artifact is a **snapshot** built at release time.
@@ -445,7 +268,7 @@ jobs:
             Run that from a directory with no leftover `*-runtime.tar.gz`:
             without `-p`, `install.sh` first looks for a runtime tarball **next to itself**, and under `curl | bash` that means the current directory — it would unpack the leftover instead of the release you asked for.
 
-            Installing rewrites `~/.local/opt/dsh-termux-runtime`, the `dsh` symlink in `~/.local/bin` and one `# dsh-termux` PATH line in `~/.bashrc`.
+            Installing rewrites `~/.local/opt/dsh-termux`, the `dsh` symlink in `~/.local/bin` and one `# dsh-termux` PATH line in `~/.bashrc`.
             It never reads or writes `~/.dsh`, so sessions and settings survive installs, updates and rollbacks alike.
 
             ### Update later (no repo clone needed)
@@ -461,15 +284,3 @@ jobs:
             ${{ env.ARCHIVE }}
             ${{ env.PATCH_ARCHIVE }}
             install.sh
-
-      # Published separately (softprops' files list is static, and the asset only
-      # exists when the packaged dsh actually needs a native addon): the device
-      # overlay in update-dsh.sh / 02-install-dsh.sh fetches exactly this file.
-      # NOTE: the emptiness check must happen in `run` — a step-level `if` cannot
-      # see variables written to GITHUB_ENV by an earlier step.
-      - name: Upload prebuilt natives asset
-        if: steps.gate.outputs.changed == '1' && steps.natives.outputs.natives-archive != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NATIVES_ARCHIVE: ${{ steps.natives.outputs.natives-archive }}
-        run: gh release upload "${{ steps.tag.outputs.tag }}" "$NATIVES_ARCHIVE" --clobber

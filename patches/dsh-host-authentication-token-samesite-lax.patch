@@ -1,0 +1,18 @@
+diff --git a/dsh-host-authentication-token/lib/index.js b/dsh-host-authentication-token/lib/index.js
+index b8d6f56..7d2b17c 100644
+--- a/dsh-host-authentication-token/lib/index.js
++++ b/dsh-host-authentication-token/lib/index.js
+@@ -125,7 +125,12 @@ function supersededCookieNames(headerValue, ownName) {
+ * base64url. An empty value with a zero lifetime makes the browser delete the cookie of that name.
+ */
+ function sessionCookie(name, value, expiresAt, maxAgeSeconds, secure) {
+-	const attributes = `${name}=${value}; Max-Age=${String(maxAgeSeconds)}; Path=/; Expires=${new Date(expiresAt).toUTCString()}; HttpOnly; SameSite=Strict`;
++	// dsh-termux-host-auth-samesite-lax: Android opens the launch URL via an
++	// intent, which Chromium classifies as cross-site; SameSite=Strict is
++	// withheld on the 303 redirect after token exchange, leaving the tab on 401.
++	// SameSite=Lax allows top-level GET navigations while keeping cross-site
++	// fetch/XHR/POST blocked.
++	const attributes = `${name}=${value}; Max-Age=${String(maxAgeSeconds)}; Path=/; Expires=${new Date(expiresAt).toUTCString()}; HttpOnly; SameSite=Lax`;
+ 	return secure ? `${attributes}; Secure` : attributes;
+ }
+ function signature(secret, body) {

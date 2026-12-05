@@ -7,8 +7,8 @@ Android; it comes in two kinds:
 
 | Kind | What it means | Emitted by |
 |---|---|---|
-| **Patch** | edits the compiled npm `lib/*.js` files inside `node_modules` | `scripts/03-apply-patches.sh`, `scripts/update-dsh.sh`, `build/build-runtime.sh` |
-| **Environment fix** | no dsh code change — the launcher/installer changes the runtime or environment instead | `configure_glibc_node`, `write_dsh_wrapper`, `write_dsh_opener` in `scripts/common.sh` (sourced by `build/install.sh` from the tarball) |
+| **Patch** | edits the compiled npm `lib/*.js` files inside `node_modules` | `scripts/apply-patches.sh`, `scripts/update.sh`, `packaging/build-runtime.sh` |
+| **Environment fix** | no dsh code change — the launcher/installer changes the runtime or environment instead | `configure_glibc_node`, `write_dsh_wrapper`, `write_dsh_opener` in `lib/common.sh` (sourced by `packaging/install.sh` from the tarball) |
 
 Both families are guarded by CI: the environment fixes and the patch registry
 statically on every pull request (`verify.yml`), the patches themselves against
@@ -29,6 +29,10 @@ single fix index (details in the section each row links to).
 | 6 | the auto-opened `dsh web` tab answers "authentication required" (dsh >= 0.1.2) | an Android intent navigation is cross-site, so the `SameSite=Strict` session cookie never comes back; the patch makes it `Lax` | [Patch 6](#patch-6-browser-session-cookie-samesite) |
 | 7 | image attachments never persist on device — paste, paperclip and `read_image` all fail | `dsh-attachment-local` fsyncs its ancestors up to `/` and publishes objects with `link()`; Android denies both; skip unreadable ancestors, fall back to `rename()`/copy per upstream code generation | [Patch 7](#patch-7-attachment-local-android-durability) |
 | 8 | old sessions (saved before 0.1.3) open read-only in 0.1.3+: sending fails, `/` `+` `@` never populate | the format migration publishes `session.v3.jsonl.zstd` with `link()` — a second, unpatched call site in the same lib as patch 1; Android denies it, so every write open (and with it the session's agent) dies | [Patch 8](#patch-8-session-generation-publish-link) |
+| 9 | persistent bash PTY (`dsh-terminal-bash`) fails with `ENOENT` on Termux | `DEFAULT_BASH_SHELL` is hardcoded to `/bin/bash`, which does not exist on Termux; resolve `"bash"` via `PATH` instead | [Patch 9](#patch-9-terminal-bash-default-shell) |
+| 10 | `dsh web` shows plain text `forbidden` (403) or `SameSite=Strict` 401 in `0.2.3+` | upstream split browser auth (`dsh-host-authentication-token` + `dsh-client-remote-connection`) and unified `GET /` behind `isTrustedApiRequest`, which rejected Android Intent's `Sec-Fetch-Site: cross-site` navigation; patch cookies to `SameSite=Lax` and exempt top-level `GET`/`HEAD` document navigations | [Patch 6](#patch-6-browser-session-cookie-samesite) |
+| 11 | SQLite session persistence (`0.2.3+`) & LiveShare claim publication fail `EACCES: link` | `dsh-session-persistence-sqlite` (`archiveSession` + route marker) and `dsh-experimental-liveshare` (`publishClaim`) publish via `link()`/`linkSync()`; fall back to `rename()`/`renameSync()` | [Patch 10](#patch-10-sqlite-session-and-liveshare-hard-link-fallbacks) |
+| 12 | bundled `dsoffice` glibc ELF (`0.2.3+`) fails with `ENOENT` on Termux | `configure_glibc_app_binaries` points `@deepseek-ai/libreoffice-kit-linux-arm64-glibc/bin/dsoffice`'s ELF interpreter at Termux's glibc loader (same copy→patchelf→mv discipline as Fix 2) | [Fix 2](#fix-2-direct-exec) |
 
 ---
 
@@ -36,7 +40,7 @@ single fix index (details in the section each row links to).
 
 ### Adding a patch: the one registry
 
-`DSH_PATCH_SET` in `scripts/patch-lib.sh` is the **single registry** — one
+`DSH_PATCH_SET` in `lib/patches.sh` is the **single registry** — one
 entry `<patch file>:<rel target>:<marker>[:<precondition>]` drives every
 consumer, so adding a patch needs no edit anywhere else in the machinery.
 Entries key by **patch file**, and one target lib may carry several of them:
@@ -48,14 +52,13 @@ consumer above reads whole entries:
 
 | Consumer | How it picks the set up |
 |---|---|
-| `scripts/03-apply-patches.sh` (setup pipeline) | `dsh_apply_patch_set` iterates the registry |
-| `scripts/update-dsh.sh` (updater) | same call — re-applies and verifies on update |
-| `build/build-runtime.sh` (release build) | same call — patches the shipped tree |
-| `build/install.sh` | applies nothing (the tarball ships pre-patched); unaffected |
+| `scripts/apply-patches.sh` (setup pipeline) | `dsh_apply_patch_set` iterates the registry |
+| `scripts/update.sh` (updater) | same call — re-applies and verifies on update |
+| `packaging/build-runtime.sh` (release build) | same call — patches the shipped tree |
+| `packaging/install.sh` | applies nothing (the tarball ships pre-patched); unaffected |
 | CI `patch-check.yml` | apply step calls `dsh_apply_patch_set`; the marker check and the regression-guard probe derive their targets from the registry |
-| CI `verify.yml` | static integrity check on every PR: each entry must resolve to a patch file that targets that rel path and adds that marker, and no patch file may go unregistered |
-| CI `release.yml` | tarball copies the whole `patches/` dir; the structure check derives its patch-file AND target-lib list from the registry |
-| sandbox routes + `serve.sh` | derive expected patches/markers from the workspace registry (R3, R4, serve — R1 tests install wiring only, the tarball ships pre-patched) or the shipped one inside the artifact under test (R2, R5 — old and new formats both parse) |
+| CI `verify.yml` & `tests/` | `tests/run.sh` (invoked by `verify.yml`) checks static patch-registry integrity, runs unit tests, and executes `tests/patch-matrix.sh` against published npm builds (`latest`, `alpha`) |
+| CI `release.yml` | tarball copies the whole `patches/` dir; `packaging/package-runtime.sh` derives its patch-file AND target-lib list from the registry |
 
 The optional 4th field makes an entry **conditional**: the patch is applied,
 and its marker required, only while `<precondition>` is present in the target
@@ -84,8 +87,8 @@ packages ship built JS), not to the TypeScript source.
 
 | Patch | Target (in `node_modules/@deepseek-ai/...`) | Problem | Fix |
 |---|---|---|---|
-| `npm-dsh-session-persistence-jsonl-link-rename.patch` | `dsh-session-persistence-jsonl/lib/index.js` | session save fails `EACCES: link` | fall back to `rename()` on EACCES/EPERM/ENOTSUP/EOPNOTSUPP |
-| `npm-dsh-fs-local-link-rename.patch` | `dsh-fs-local/lib/index.js` | write tool fails `EACCES` (`createIfAbsent` publishes via `link()`) | fall back to `rename()` on platform link denials |
+| `dsh-session-persistence-jsonl-link-fallback.patch` | `dsh-session-persistence-jsonl/lib/index.js` | session save fails `EACCES: link` | fall back to `rename()` on EACCES/EPERM/ENOTSUP/EOPNOTSUPP |
+| `dsh-fs-local-link-fallback.patch` | `dsh-fs-local/lib/index.js` | write tool fails `EACCES` (`createIfAbsent` publishes via `link()`) | fall back to `rename()` on platform link denials |
 
 0.1.3's released-format migration later added a **second** `link()` call site
 in this same lib — it publishes the migrated `session.v3` generation — which
@@ -103,6 +106,7 @@ changed, hashed from the npm tarballs:
 | `0.1.0-rc.7` → `0.1.1-rc.2` | one identical build | one identical build |
 | `0.1.2-alpha.4` → `0.1.2-rc.1` | identical again (git blob `f3ec1b6`) | identical |
 | `0.1.3-alpha.2` | **new header, 3363 lines instead of 1529** | unchanged |
+| `0.2.2-rc.5` (npm support floor) | `0.1.x` hunks still apply cleanly | `options.createIfAbsent` / `displayPath` refactor (`writeFileAtomic` line 566); patch updated in place |
 
 For `dsh-sandbox-local/lib/index.js` (patch 5's target) there are two distinct
 builds: one hash for `0.1.0-rc.7`/`0.1.0-rc.8` and another for
@@ -139,12 +143,14 @@ contexts, not to rank them: `1,125` in `0.1.1-rc.2` (the build the sandbox
 baseline ships, git blob `66db7ec`), `1,191` in `0.1.2-alpha.4` and
 `0.1.2-rc.1`, `2,972` in `0.1.3-alpha.2`.
 
-What *did* break the baseline is that `serve.sh` overlays the workspace patch
-set onto a tree the tarball already ships **patched** — and `dsh_apply_patch`'s
+What *did* break the baseline is that the harness used to overlay the workspace
+patch set onto a tree the tarball already ships **patched** — and `dsh_apply_patch`'s
 idempotence is keyed to the bytes of the patch file in hand, so any regenerated
 patch fails there and reports upstream "version drift". That is a test-harness
-hole, fixed in `.test-install/serve.sh` (revert with the tarball's own
-`patches/` first); see `.test-install/README.md`, "工作区补丁集注入".
+hole, fixed by reverting with the tarball's own `patches/` first; see
+`.test-install/README.md`, "工作区补丁集注入". (`serve.sh`, the caller that first
+hit this, no longer overlays at all — it starts the already-asserted frozen
+object; the rebase now lives in `dry-run/pinned-rebase`.)
 
 This hunk is nonetheless declared at the baseline's position (`@@ -1125`,
 `index 66db7ec`) so that the header, the base blob it names, and the oldest
@@ -153,14 +159,15 @@ cut in the first place. It costs nothing and keeps one obvious reference point.
 
 So the matrix a patch regeneration has to satisfy is not "the two versions
 that happen to be interesting", it is **every dsh build this project can put
-in front of a patch**: `baseline.env`'s pinned version, npm `latest` (what
+in front of a patch**: the pinned seed's dsh version
+(`.test-install/seeds/<name>.env`, `SEED_DSH_VERSION`), npm `latest` (what
 stable installs and what `patch-check` runs by default), and the pre channel's
 version. Check them as pristine files with the production helper — that costs
 four `curl`s to the registry, no builds:
 
 ```sh
 source scripts/patch-lib.sh
-for v in "$(sed -n 's/^BASELINE_DSH_VERSION=//p' .test-install/baseline.env)" latest alpha; do
+for v in "$(sed -n 's/^SEED_DSH_VERSION=//p' .test-install/seeds/stable.env)" latest alpha; do
   # npm pack @deepseek-ai/<pkg>@$v, extract under w-$v/node_modules/@deepseek-ai/, then:
   dsh_apply_patch "w-$v" "patches/<patch>" "<pkg>/lib/index.js"
 done
@@ -225,7 +232,7 @@ older dsh. The two ways to close it, in order of preference:
    Android.
 2. **Teach the registry to key by patch file** instead of by target path
    (`dsh_patch_entry_for`, `dsh_patch_marker`, `dsh_patch_precondition`, plus
-   the shipped-registry parsers in `.test-install/sandbox-lib.sh` and the
+   the shipped-registry parsers in `.test-install/lib/patchset.sh` and the
    `verify.yml` uniqueness assumption). That also lets a hunk live or die per
    version instead of per file.
 
@@ -237,7 +244,17 @@ older dsh. The two ways to close it, in order of preference:
    from first-writer-wins to last-writer-wins, a concurrency-semantics
    decision that belongs in its own reviewed change (or upstream's).
 
-#### 0.1.3 once needed a native module — compiled in CI, shipped with the runtime
+#### 0.1.3 once needed a native module — the machinery is retired (ADR-001)
+
+> **Retired (2026-09, ADR-001).** The npm path only supports dsh
+> >= `0.1.5-alpha.1`, and nothing it can install needs a compiled addon, so the
+> registry, the compiler, the device-side overlay and the
+> `dsh-termux-natives.tar.gz` release asset are gone from the scripts and from
+> CI. **Historical release assets are untouched**, and older dsh versions are
+> still installed from their own release tarball (`install.sh -p` /
+> `DSH_RELEASE=<old tag>`), which carries whatever that version needed. What
+> follows is the record of what was there and why; it is history, not a
+> description of the current scripts.
 
 `0.1.3`'s session lease took a POSIX `flock(2)` through **`fs-ext`**
 (`src/lease.ts:34`, imported at the top of the bundle), and `fs-ext@2.1.1`
@@ -265,23 +282,24 @@ boot. **The fix shipped the compiled binary instead of stubbing the lease**:
 a stub would have silently dropped the lock that keeps two dsh processes from
 holding the same session — upstream's correctness boundary, not ours to remove.
 
-The machinery remains in the scripts to serve installs pinned to 0.1.3/0.1.4;
-on a dsh >= 0.1.5 tree it no-ops (`ensure_native_prebuilds` finds nothing
-missing and reports "no native addons required by this dsh build"):
+What that machinery was, until it was retired — the shape is what made the
+delete safe, because on a dsh >= 0.1.5 tree every path below no-opped
+(`ensure_native_prebuilds` found nothing missing and reported "no native
+addons required by this dsh build"):
 
-- `native_prebuild_entries` in `scripts/common.sh` is the registry
-  (`fs-ext:build/Release/fs_ext.node`, its only entry). Three consumers derive from it:
-  `build_native_addons` (compile on a machine that has a toolchain —
+- `native_prebuild_entries` in `scripts/common.sh` was the registry
+  (`fs-ext:build/Release/fs_ext.node`, its only entry). Three consumers derived
+  from it: `build_native_addons` (compile where a toolchain exists —
   `build-runtime.sh` and CI `patch-check`), `ensure_native_prebuilds` (device
-  overlay — `update-dsh.sh` and `02-install-dsh.sh` fetch
+  overlay — `update-dsh.sh` and `02-install-dsh.sh` fetched
   `dsh-termux-natives.tar.gz` from the release whose tag names the installed
   dsh version), and `verify_native_prebuilds` (assert installed ⇒ artifact ⇒
-  loads; r2 runs it against the shipped tarball).
-- The compile ends with a `require()` of the package by the very node that
-  will run it — an ABI/platform mismatch is caught on the spot, not on a
+  loads; the old r2 route ran it against the shipped tarball).
+- The compile ended with a `require()` of the package by the very node that
+  would run it — an ABI/platform mismatch was caught on the spot, not on a
   device an ocean away.
-- Termux has no glibc toolchain, so devices never compile; they fetch. That is
-  also why `dsh update -t alpha` cannot self-assemble one.
+- Termux has no glibc toolchain, so devices never compiled; they fetched. That
+  is also why `dsh update -t alpha` could not self-assemble one.
 
 Verified on device (2026-09-08): the CI-built `fs_ext.node` (linux-arm64
 glibc, node 24.19.0) loads, **`flock(2)` works on Android app-private
@@ -346,10 +364,13 @@ On desktop Linux the gap is invisible (`TMPDIR` unset → `os.tmpdir() ===
 `TMPDIR ≠ /tmp`" deployment.
 
 **The patch** adds `tmpdir()` to the grant list — one line plus a marker
-comment (`dsh-termux-landlock-tmpdir`) inside `landlockProfileArgs`:
+comment (`dsh-termux-landlock-tmpdir`) inside `landlockProfileArgs` (updated
+in `0.2.2-rc.5` where upstream switched `policy.workspaceRoot` to
+`...workspaceWritableRoots(policy)`, which still intentionally omits
+`tmpdir()`):
 
 ```js
-if (policy.mode === "workspace-write") readWrite.push("/tmp", tmpdir(), policy.workspaceRoot);
+if (policy.mode === "workspace-write") readWrite.push("/tmp", tmpdir(), ...workspaceWritableRoots(policy));
 ```
 
 **Why this is not a security widening**:
@@ -434,10 +455,18 @@ opener passes the URL verbatim and the browser really does request
 (desktop notification, IDE, another app's `xdg-open`) navigates cross-site.
 
 **The patch** changes that one cookie to `SameSite=Lax` and leaves the marker
-`dsh-termux-samesite-lax` in `sessionCookie()`:
+`dsh-termux-samesite-lax` in `sessionCookie()` (updated in `0.2.2-rc.5` for
+upstream's added `secure` flag). In `0.2.3-alpha.3`, upstream extracted browser
+authentication out of `dsh-client-connection` into
+`dsh-host-authentication-token` (`sessionCookie`, marker
+`dsh-termux-host-auth-samesite-lax`) and `dsh-client-remote-connection`
+(`createSessionCookie`, marker `dsh-termux-remote-samesite-lax`); all three
+conditional entries live in `DSH_PATCH_SET` so both `0.2.2` and `0.2.3+` emit
+`SameSite=Lax`:
 
 ```js
-return `${name}=${value}; …; HttpOnly; SameSite=Lax`;
+const attributes = `${name}=${value}; …; HttpOnly; SameSite=Lax`;
+return secure ? `${attributes}; Secure` : attributes;
 ```
 
 **Why this is not a security widening**: Lax is still withheld from cross-site
@@ -456,6 +485,21 @@ cookie-name prefix, which the patch does not touch — so an older dsh prints
 0.1.2 and later must apply it. Verifying it in CI therefore needs a
 `patch-check` dispatch aimed at `@deepseek-ai/dsh@alpha`; the automatic runs
 install `latest` and legitimately report it as not applicable.
+
+**0.2.3+ Fetch-Metadata top-level navigation (`dsh-client-connection-cross-site-navigate.patch`)**:
+In `0.2.3-alpha.3`, upstream unified all HTTP routes (including top-level `GET /`)
+under `webserver/authorize` → `isTrustedApiRequest`, which unconditionally
+rejected `Sec-Fetch-Site: cross-site` with HTTP 403 plain text `forbidden`.
+Because Android's `VIEW` intent navigation (and reloads of that tab) carry
+`Sec-Fetch-Site: cross-site`, `Sec-Fetch-Mode: navigate`,
+`Sec-Fetch-Dest: document`, opening `dsh web` landed on `forbidden` even after
+the `SameSite=Lax` cookie succeeded. Following the W3C Fetch Metadata Resource
+Isolation Policy, `dsh-client-connection-cross-site-navigate.patch` (marker
+`dsh-termux-cross-site-navigate`, conditional on `ctx.on("webserver/authorize",`)
+exempts only top-level `GET`/`HEAD` document navigations (`navigate` +
+`document`), while keeping all cross-site `fetch`/XHR, WebSockets, iframes,
+subresources, and `POST` requests blocked with 403 — and `GET /` still requires
+a valid `HttpOnly` session cookie.
 
 **Upstream**: the real fix is `SameSite=Lax` in upstream's own
 `browser-auth.ts`; a Discussion post making that case is drafted. Once upstream
@@ -484,14 +528,14 @@ succeed:
    [Patch 1](#patch-1-hard-link-eacces), whose two patches predate this bundle
    and do not cover it.
 
-**Three patches, one per upstream code generation** (the registry keys entries
-by patch file, so one `lib/index.js` carries several):
+**Two patches in the `0.2.2-rc.5+` generation** (the legacy `0.1.2`-only
+`npm-dsh-attachment-local-link-rename.patch` was retired when
+`DSH_NPM_SUPPORT_FLOOR` moved to `0.2.2-rc.5`):
 
 | Patch | Applies to | Marker | Fix |
 |---|---|---|---|
-| `npm-dsh-attachment-local-durable-walk.patch` | every published bundle (contexts identical `0.1.0-rc.8`→`0.1.5-alpha.1`) | `dsh-termux-att-durability` | `syncDirectory()` treats `EACCES`/`EPERM` on opening an ancestor as the durability boundary: a directory this process cannot even read is not its to fsync |
-| `npm-dsh-attachment-local-link-rename.patch` | `0.1.2` shape | `dsh-termux-att-link-rename` | `commitPreparedImageFile`'s `link(temporary, target)` falls back to `rename()` on the same errno list as patches 1–2; the consumed stage file's `unlink` is skipped on the rename path |
-| `npm-dsh-attachment-local-link-rename-015.patch` | `0.1.3+` shape | `dsh-termux-att-link-rename-015` | the refactored publish gets the same fallback at both call sites: `publishStagedObject` (rename, stage file consumed) and `publishImmutableAlias` (a **copy**, not rename — an alias must not move its source; the digest check arbitrates copy vs raced `EEXIST`) |
+| `dsh-attachment-local-durable-walk.patch` | `0.1.0-rc.8`→`0.2.2-rc.5` | `dsh-termux-att-durability` | `syncDirectory()` treats `EACCES`/`EPERM` on opening an ancestor as the durability boundary: a directory this process cannot even read is not its to fsync |
+| `dsh-attachment-local-link-fallback.patch` | `0.1.3+` / `0.2.2-rc.5` | `dsh-termux-att-link-rename-015` | `publishStagedObject` (rename, stage file consumed) and `publishImmutableAlias` (a **copy**, not rename — an alias must not move its source; the digest check arbitrates copy vs raced `EEXIST`) |
 
 Each link patch is conditional on the exact call it rewrites
 (`await link(temporary, target)` / `await link(staged.path, target)`), a string
@@ -573,8 +617,8 @@ symptoms.
 
 | Patch | Target | Marker | Fix |
 |---|---|---|---|
-| `npm-dsh-session-persistence-jsonl-link-rename-015.patch` | `dsh-session-persistence-jsonl/lib/index.js` | `dsh-termux-session-link-rename-015` | `publishCurrentExclusive`'s catch falls back to `rename()` on the same errno list as patches 1–2 (`EACCES/EPERM/ENOTSUP/EOPNOTSUPP`) |
-| `npm-dsh-session-persistence-jsonl-worker-link-rename-015.patch` | `dsh-session-persistence-jsonl/lib/worker.cjs` | `dsh-termux-session-worker-link-rename-015` | the same call, bundled inside the migration **verifier worker** — dormant today (the worker entry runs `verify()` only), patched so it cannot silently resurrect the `EACCES` if publishing ever moves into the worker |
+| `dsh-session-persistence-jsonl-migration-link-fallback.patch` | `dsh-session-persistence-jsonl/lib/index.js` | `dsh-termux-session-link-rename-015` | `publishCurrentExclusive`'s catch falls back to `rename()` on the same errno list as patches 1–2 (`EACCES/EPERM/ENOTSUP/EOPNOTSUPP`) |
+| `dsh-session-persistence-jsonl-worker-link-fallback.patch` | `dsh-session-persistence-jsonl/lib/worker.cjs` | `dsh-termux-session-worker-link-rename-015` | the same call, bundled inside the migration **verifier worker** — dormant today (the worker entry runs `verify()` only), patched so it cannot silently resurrect the `EACCES` if publishing ever moves into the worker |
 
 On the fallback: the stage file lives in the same session directory as the
 target, so the rename is atomic and same-filesystem; the flock write lease
@@ -615,6 +659,50 @@ where the file itself does not exist. **The end-to-end device paths
 (open an old session in `dsh web`, send, `/compact`, `@`) are still
 待人类实测** via the update acceptance steps.
 
+### Patch 9: terminal-bash default shell
+
+**Symptom** (`dsh >= 0.2.x`): persistent bash PTY sessions powered by
+`@deepseek-ai/dsh-terminal-bash` (used by `dsh-tool-bash-persistent` and
+`dsh-tool-terminal`) fail to spawn on Termux with `ENOENT` unless `shellPath`
+is overridden in user config.
+
+**Root cause**: `dsh-terminal-bash/lib/index.js` hardcodes:
+
+```js
+const DEFAULT_BASH_SHELL = "/bin/bash";
+```
+
+Termux has no `/bin/bash` — its bash binary lives at
+`$PREFIX/bin/bash` (`/data/data/com.termux/files/usr/bin/bash`), which is on
+`PATH`.
+
+**The patch** (`dsh-terminal-bash-default-shell.patch`, marker
+`dsh-termux-default-bash-shell`) changes `DEFAULT_BASH_SHELL` to `"bash"` so
+both `node-pty` (`execvp`) and `landlock-run` resolve `bash` through `PATH` on
+Termux as well as standard Linux distributions, without hardcoding a
+Termux-only absolute path.
+
+**Evidence** (on-device Termux probes against `dsh@0.2.2-rc.5`):
+`node-pty.spawn("bash", ["-c", "echo pty-ok"])` exits 0 with `"pty-ok"`, and
+`landlock-run --ro / --rw /dev/null -- bash -c "echo landlock-bash-ok"` exits
+0 with `"landlock-bash-ok"`, while `/bin/bash` does not exist on the device.
+
+### Patch 10: SQLite session and LiveShare hard-link fallbacks
+
+**Symptom** (`dsh >= 0.2.3-alpha.3`): upstream introduced a SQLite session
+persistence backend (`@deepseek-ai/dsh-session-persistence-sqlite`) and claim
+publication in `@deepseek-ai/dsh-experimental-liveshare`, both using hard links
+(`link()` / `linkSync()`) to publish staged files. On Android app-private
+storage, SELinux denies `link(2)` with `EACCES`.
+
+| Patch | Target | Marker | Fix |
+|---|---|---|---|
+| `dsh-session-persistence-sqlite-link-fallback.patch` | `dsh-session-persistence-sqlite/lib/index.js` | `dsh-termux-sqlite-link-fallback` | `archiveSession` (`await link(staging, destination)`) and route-marker publication (`await link(temporary, path)`) fall back to `rename()` on `EACCES`/`EPERM`/`ENOTSUP`/`EOPNOTSUPP`; `finally` already cleans up with `rm(..., { force: true })` |
+| `dsh-experimental-liveshare-link-fallback.patch` | `dsh-experimental-liveshare/lib/index.js` | `dsh-termux-liveshare-link-fallback` | `publishClaim` (`linkSync(staged, path)`) falls back to `renameSync(staged, path)` on platform link denial; `EEXIST` still returns `false` |
+
+Both entries are conditional so they skip cleanly on `0.2.2-rc.5` and apply on
+`0.2.3-alpha.3+`.
+
 ---
 
 ## Part II — Environment fixes (no dsh code changes)
@@ -635,7 +723,7 @@ unquoted), so `dsh "two words"` arrived as two argv entries.
 
 | Android difference | How it is handled instead |
 |---|---|
-| `process.execPath` is the glibc loader; helper re-spawns get loader flags and die | `configure_glibc_node` in `scripts/common.sh` points node's ELF **interpreter** at Termux's glibc loader, and the generated wrapper execs node **directly** — no grun, all arguments quoted |
+| `process.execPath` is the glibc loader; helper re-spawns get loader flags and die (and `0.2.3+` ships dynamic glibc ELF `libreoffice-kit-linux-arm64-glibc/bin/dsoffice`) | `configure_glibc_node` and `configure_glibc_app_binaries` in `lib/common.sh` point Node's and bundled glibc ELFs' interpreter at Termux's glibc loader (copy → `patchelf --set-interpreter` → atomic `mv`), and `bin/dsh` execs node **directly** — no grun, all arguments quoted |
 
 Emitted by `write_dsh_wrapper` / `configure_glibc_node`, guarded by CI.
 
@@ -662,7 +750,7 @@ only awaits the spawn, so nothing is reported and nothing appears.
 
 | Android difference | How it is handled instead |
 |---|---|
-| `open` finds no browser on Android | the wrapper points `BROWSER` at `work/dsh-termux-open`, an Android-intent opener emitted beside it. `xdg-open` reads `$BROWSER` before any desktop probe, and dsh's `native-path-opener` reads it directly, so one variable covers both |
+| `open` finds no browser on Android | the wrapper points `BROWSER` at `bin/dsh-open`, an Android-intent opener emitted beside `bin/dsh`. `xdg-open` reads `$BROWSER` before any desktop probe, and dsh's `native-path-opener` reads it directly, so one variable covers both |
 
 Emitted by `write_dsh_opener`, guarded by CI. Nothing extra to install: both
 openers (`termux-open-url`, `termux-open`) ship in `termux-tools` (an
@@ -714,7 +802,7 @@ Design notes:
 - **graceful degradation**: callers without an updater path get no branch
   emitted, so three-argument invocations behave byte-for-byte as before, and an
   install run by an OLD generator against a NEW caller ignores the surplus
-  positional argument harmlessly (verified against the R1 baseline tarball);
+  positional argument harmlessly (verified against the stable seed's tarball);
 - if a future upstream release ever adds its own `dsh update`, this
   interception shadows it — drop the fourth argument (regenerate the wrapper)
   before reporting an upstream bug.

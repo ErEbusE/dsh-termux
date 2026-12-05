@@ -1,0 +1,16 @@
+diff --git a/dsh-terminal-bash/lib/index.js b/dsh-terminal-bash/lib/index.js
+index 1f58b8c..d05ff1c 100644
+--- a/dsh-terminal-bash/lib/index.js
++++ b/dsh-terminal-bash/lib/index.js
+@@ -7,7 +7,10 @@ import { createLazyRequire } from "@deepseek-ai/dsh-lazy-require";
+ //#region lib/types/config.js
+ /** Validated configuration for the local PTY backend. */
+ /** Bash dialect default executable. */
+-const DEFAULT_BASH_SHELL = "/bin/bash";
++// dsh-termux-default-bash-shell: Termux has no /bin/bash ($PREFIX/bin/bash lives
++// on PATH); resolving "bash" via PATH works on both Termux and standard Linux
++// through node-pty and landlock-run.
++const DEFAULT_BASH_SHELL = "bash";
+ /** Bash dialect default arguments (interactive, profile-free). */
+ const DEFAULT_BASH_ARGS = [
+ 	"--noprofile",

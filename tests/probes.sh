@@ -1,0 +1,237 @@
+#!/usr/bin/env bash
+# tests/probes.sh — isolated behavior probes against a patched dsh tree.
+#
+# Exercises the real Android/Termux adaptations without touching the user's
+# live runtime (~/.local/opt/dsh-termux or legacy ~/.local/opt/dsh-termux-runtime),
+# ~/.dsh, ~/.local/bin, or ~/.bashrc. Requires a pre-installed, patched <app_dir>.
+#
+# Usage:
+#   bash tests/probes.sh <app_dir> [node_bin]
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+WORK_DIR="${1:-}"
+DEFAULT_NODE="$HOME/.local/opt/dsh-termux/node/bin/node"
+[ -x "$DEFAULT_NODE" ] || DEFAULT_NODE="$HOME/.local/opt/dsh-termux-runtime/node/bin/node"
+NODE_BIN="${2:-$DEFAULT_NODE}"
+
+if [ -z "$WORK_DIR" ] || [ ! -d "$WORK_DIR/node_modules/@deepseek-ai/dsh" ]; then
+  echo "Usage: bash tests/probes.sh <app_dir> [node_bin]" >&2
+  echo "  <app_dir> must contain node_modules/@deepseek-ai/dsh" >&2
+  exit 2
+fi
+if [ ! -x "$NODE_BIN" ]; then
+  echo "FAIL [probe]: node binary not executable: $NODE_BIN" >&2
+  exit 1
+fi
+
+WORK_REAL="$(cd "$WORK_DIR" && pwd -P)"
+for live_rt in "${HOME}/.local/opt/dsh-termux" "${HOME}/.local/opt/dsh-termux-runtime"; do
+  case "$WORK_REAL" in
+    "$live_rt"|"$live_rt"/*)
+      echo "FAIL [probe]: refusing to run probes against live runtime ($WORK_REAL)" >&2
+      exit 1 ;;
+  esac
+done
+
+# shellcheck source=../lib/common.sh
+source "$REPO/lib/common.sh"
+
+TMP="$(mktemp -d "$REPO/.test-probes.XXXXXX")"
+trap 'chmod -R u+rwx "$TMP" 2>/dev/null || true; rm -rf "$TMP"' EXIT INT TERM
+
+# --- 1. JS behavior probes (fs-local, sandbox-local, attachment-local, terminal-bash)
+run_glibc_node "$NODE_BIN" --input-type=module - "$WORK_REAL" "$TMP" <<'MJS'
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+const [workDir, tmpDir] = process.argv.slice(2);
+const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).href;
+
+// Probe 1: dsh-fs-local writeText (createIfAbsent) survives EACCES: link
+{
+  const { LocalFileSystem } = await import(pkgUrl("@deepseek-ai/dsh-fs-local/lib/index.js"));
+  const dest = path.join(tmpDir, "fs-local-create.txt");
+  const eaccesLink = async () => {
+    const err = new Error("EACCES: permission denied, link");
+    err.code = "EACCES";
+    throw err;
+  };
+  const receiver = {
+    withLock: (_key, fn) => fn(),
+    writeTarget: async () => null,
+    config: { diffBasisMaxBytes: 1024 },
+    internals: { linkFile: eaccesLink },
+    versionAfterWrite: () => "ok",
+  };
+  const res = await LocalFileSystem.prototype.writeText.call(
+    receiver,
+    { targetKey: dest, displayPath: dest },
+    "hello-termux\n",
+    { kind: "createIfAbsent" }
+  );
+  assert.equal(res.operation, "create");
+  assert.equal(fs.readFileSync(dest, "utf8"), "hello-termux\n");
+  console.log("OK [probe]: dsh-fs-local createIfAbsent falls back to rename on EACCES: link");
+}
+
+// Probe 2: dsh-sandbox-local Landlock grants include os.tmpdir() and allow writing $TMPDIR
+{
+  const sandboxSrc = fs.readFileSync(path.join(workDir, "node_modules/@deepseek-ai/dsh-sandbox-local/lib/index.js"), "utf8");
+  assert.match(sandboxSrc, /dsh-termux-landlock-tmpdir/, "missing landlock tmpdir marker");
+  const llBin = path.join(workDir, "node_modules/@deepseek-ai/node-addon-system-linux-arm64/bin/landlock-run");
+  if (fs.existsSync(llBin)) {
+    const rw = ["/dev/null", "/tmp", os.tmpdir(), tmpDir];
+    const args = ["--ro", "/", ...rw.flatMap((r) => ["--rw", r]), "--", "/bin/sh", "-c", 'f="$TMPDIR/dsh-probe-$$"; echo ok > "$f" && rm -f "$f" && echo PASS'];
+    const out = execFileSync(llBin, args, { encoding: "utf8" }).trim();
+    assert.equal(out, "PASS");
+    console.log("OK [probe]: landlock-run allows $TMPDIR with os.tmpdir() grant");
+  } else {
+    console.log("SKIP [probe]: landlock-run binary not present on this platform");
+  }
+}
+
+// Probe 3: dsh-attachment-local commits 1x1 PNG through unreadable (0311) ancestor
+{
+  const att = await import(pkgUrl("@deepseek-ai/dsh-attachment-local/lib/index.js"));
+  const attSrc = fs.readFileSync(path.join(workDir, "node_modules/@deepseek-ai/dsh-attachment-local/lib/index.js"), "utf8");
+  assert.match(attSrc, /dsh-termux-att-durability/, "missing attachment durability marker");
+  assert.match(attSrc, /dsh-termux-att-link-rename-015/, "missing attachment link-rename marker");
+  const wall = path.join(tmpDir, "unreadable-ancestor");
+  const home = path.join(wall, "dsh-home");
+  fs.mkdirSync(home, { recursive: true });
+  fs.chmodSync(wall, 0o311);
+  // Minimal valid 1x1 transparent PNG
+  const png = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=",
+    "base64"
+  );
+  try {
+    const root = path.join(home, "attachments", "v1");
+    const limits = {
+      maxImageBytes: att.DEFAULT_MAX_IMAGE_BYTES,
+      maxImageDimension: att.DEFAULT_MAX_IMAGE_DIMENSION,
+      maxImagePixels: att.DEFAULT_MAX_IMAGE_PIXELS,
+    };
+    const policy = {
+      maxBytes: att.DEFAULT_NORMALIZED_IMAGE_MAX_BYTES,
+      maxDimension: att.DEFAULT_NORMALIZED_IMAGE_MAX_DIMENSION,
+      maxPixels: att.DEFAULT_NORMALIZED_IMAGE_MAX_PIXELS,
+    };
+    const saved = await att.saveImageFile(root, { data: png, mediaType: "image/png" }, limits, policy);
+    assert.ok(saved && saved.attachmentId, "expected saved attachment with attachmentId");
+    console.log("OK [probe]: dsh-attachment-local saved PNG through 0311 ancestor (" + saved.attachmentId + ")");
+  } finally {
+    fs.chmodSync(wall, 0o700);
+  }
+}
+
+// Probe 4: dsh-terminal-bash uses PATH "bash" and node-pty spawns it
+{
+  const termSrc = fs.readFileSync(path.join(workDir, "node_modules/@deepseek-ai/dsh-terminal-bash/lib/index.js"), "utf8");
+  assert.match(termSrc, /dsh-termux-default-bash-shell/, "missing terminal-bash marker");
+  assert.match(termSrc, /const DEFAULT_BASH_SHELL = "bash";/, "DEFAULT_BASH_SHELL not patched to bash");
+  const pty = (await import(pkgUrl("node-pty/lib/index.js"))).default ?? await import(pkgUrl("node-pty/lib/index.js"));
+  await new Promise((resolve, reject) => {
+    let out = "";
+    const t = pty.spawn("bash", ["-c", "echo pty-probe-ok"], { cwd: tmpDir, env: process.env });
+    t.onData((d) => { out += d; });
+    t.onExit(({ exitCode }) => {
+      if (exitCode === 0 && out.includes("pty-probe-ok")) resolve();
+      else reject(new Error(`node-pty failed: exit=${exitCode} out=${JSON.stringify(out)}`));
+    });
+  });
+  console.log("OK [probe]: dsh-terminal-bash uses PATH 'bash' and node-pty spawns cleanly");
+}
+
+// Probe 5: 0.2.3+ bundled glibc dsoffice executable (when present)
+{
+  const dsoffice = path.join(workDir, "node_modules/@deepseek-ai/libreoffice-kit-linux-arm64-glibc/bin/dsoffice");
+  if (fs.existsSync(dsoffice)) {
+    let out = "";
+    try {
+      out = execFileSync(dsoffice, ["--help"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      out = String(e.stdout || "") + String(e.stderr || "");
+      assert.notEqual(e.code, "ENOENT", "dsoffice failed with ENOENT (ELF interpreter not patched?)");
+    }
+    assert.ok(out.length > 0, "dsoffice produced no output");
+    console.log("OK [probe]: libreoffice-kit dsoffice executes directly on Termux");
+  }
+}
+MJS
+
+# --- 2. dsh web boot smoke + SameSite=Lax cookie assertion ------------------
+FAKE_HOME="$TMP/fake-home"
+mkdir -p "$FAKE_HOME"
+DSH_BIN="$WORK_REAL/node_modules/@deepseek-ai/dsh/lib/bin.js"
+
+VER="$(HOME="$FAKE_HOME" DSH_HOME="$FAKE_HOME/.dsh" run_glibc_node "$NODE_BIN" --expose-internals "$DSH_BIN" --version | tr -d '\r')"
+echo "OK [probe]: dsh --version -> $VER"
+
+HOME="$FAKE_HOME" DSH_HOME="$FAKE_HOME/.dsh" \
+  run_glibc_node "$NODE_BIN" --expose-internals "$DSH_BIN" web --port 0 --no-open \
+  </dev/null >"$FAKE_HOME/web.log" 2>&1 &
+PID=$!
+
+URL=""
+for _ in $(seq 1 45); do
+  if ! kill -0 "$PID" 2>/dev/null; then break; fi
+  log="$(cat "$FAKE_HOME/web.log" 2>/dev/null || true)"
+  if [[ "$log" =~ (http://127\.0\.0\.1:[0-9]+[^[:space:]]*) ]]; then
+    URL="${BASH_REMATCH[1]}"
+    break
+  fi
+  sleep 1
+done
+
+cleanup_web() {
+  kill "$PID" 2>/dev/null || true
+  wait "$PID" 2>/dev/null || true
+}
+
+if [ -z "$URL" ]; then
+  cleanup_web
+  echo "FAIL [probe]: dsh web never reported a listen URL" >&2
+  cat "$FAKE_HOME/web.log" >&2
+  exit 1
+fi
+
+# Simulate Android VIEW intent navigation headers (Chromium marks intent opens
+# and reloads as Sec-Fetch-Site: cross-site, Sec-Fetch-Mode: navigate,
+# Sec-Fetch-Dest: document). This catches both SameSite=Strict (401) and the
+# 0.2.3+ Fetch-Metadata fence blocking top-level GET / (403 forbidden).
+CODE="$(curl -sS -L -c "$FAKE_HOME/cookies.txt" -D "$FAKE_HOME/headers.txt" \
+  -H 'Sec-Fetch-Site: cross-site' \
+  -H 'Sec-Fetch-Mode: navigate' \
+  -H 'Sec-Fetch-Dest: document' \
+  -o /dev/null -w '%{http_code}' --max-time 20 "$URL" || true)"
+
+# Cross-site non-navigation fetch (cors / empty) MUST still be blocked with 403.
+BASE_URL="${URL%%\?*}"
+CORS_CODE="$(curl -sS -b "$FAKE_HOME/cookies.txt" \
+  -H 'Sec-Fetch-Site: cross-site' \
+  -H 'Sec-Fetch-Mode: cors' \
+  -H 'Sec-Fetch-Dest: empty' \
+  -o /dev/null -w '%{http_code}' --max-time 10 "$BASE_URL" || true)"
+cleanup_web
+
+if [ "$CODE" != "200" ]; then
+  echo "FAIL [probe]: Android-intent GET $URL (Sec-Fetch-Site: cross-site navigate) returned $CODE, expected 200" >&2
+  cat "$FAKE_HOME/web.log" >&2
+  exit 1
+fi
+if ! grep -qi 'set-cookie:.*SameSite=Lax' "$FAKE_HOME/headers.txt"; then
+  echo "FAIL [probe]: expected Set-Cookie with SameSite=Lax, got:" >&2
+  grep -i 'set-cookie:' "$FAKE_HOME/headers.txt" >&2 || true
+  exit 1
+fi
+if [ "$CORS_CODE" != "403" ] && [ "$CORS_CODE" != "401" ]; then
+  echo "FAIL [probe]: cross-site cors fetch should be denied (403/401), got $CORS_CODE" >&2
+  exit 1
+fi
+echo "OK [probe]: dsh web booted ($VER), Android-intent cross-site navigate served 200 (SameSite=Lax), cross-site cors denied ($CORS_CODE)"

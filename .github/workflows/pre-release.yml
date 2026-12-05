@@ -50,7 +50,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/pre-release.yml'
-      - 'build/build-runtime.sh'
+      - 'packaging/build-runtime.sh'
 
 permissions:
   contents: read
@@ -201,52 +201,34 @@ jobs:
       - name: Build the runtime (node + packed dsh + patches)
         if: steps.gate.outputs.build == '1'
         env:
-          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux-runtime
+          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
           DSH_SOURCE_TREE: ${{ github.workspace }}/upstream
-        run: bash build/build-runtime.sh
-
-      # arm64-glibc 原生扩展的二进制随工作流 artifact 分发 (dry run 也上传):
-      # 设备侧没有 glibc 工具链, 渠道沙箱测试在发布物存在之前就从这里取二进制。
-      - name: Build prebuilt native addons asset
-        if: steps.gate.outputs.build == '1'
-        id: natives
-        uses: ./.github/actions/build-natives
-        with:
-          work-dir: ${{ github.workspace }}/dsh-termux-runtime/work
-          node-bin: ${{ github.workspace }}/dsh-termux-runtime/node/bin/node
-
-      - name: Upload prebuilt native addons (workflow artifact, dry run included)
-        if: steps.gate.outputs.build == '1' && steps.natives.outputs.natives-archive != ''
-        uses: actions/upload-artifact@v4
-        with:
-          name: dsh-termux-natives-${{ steps.id.outputs.ver }}
-          path: ${{ steps.natives.outputs.natives-archive }}
-          if-no-files-found: error
+        run: bash packaging/build-runtime.sh
 
       - name: Stage the pre-release assets
         if: steps.gate.outputs.build == '1'
         run: |
           set -euo pipefail
-          RT="${{ github.workspace }}/dsh-termux-runtime"
-          cp build/install.sh "$RT/install.sh"
-          mkdir -p "$RT/scripts"
-          cp scripts/update-dsh.sh scripts/common.sh scripts/patch-lib.sh "$RT/scripts/"
+          RT="${{ github.workspace }}/dsh-termux"
+          cp packaging/install.sh "$RT/install.sh"
+          mkdir -p "$RT/lib" "$RT/scripts"
+          cp lib/common.sh lib/patches.sh "$RT/lib/"
+          cp scripts/update.sh "$RT/scripts/"
+          rm -rf "$RT/patches"
           cp -r patches "$RT/patches"
           cp VERSION "$RT/VERSION"
-          # The natives build above runs node-gyp in-place, and node-gyp links
-          # build/Release/<mod>.node hard to build/Release/obj.target/<mod>.node.
-          # Tar stores that pair as a hard-link entry, and Android denies
-          # link(2) at extract time (same restriction the session-persistence
-          # patch works around) — the shipped install.sh died mid-extract on
-          # the device (r2 --tag on pre-dsh-0.1.3-alpha.2-g82a5fd6-1.2.8).
-          # Strip the build intermediates — nothing at runtime needs them, and
-          # the surviving Release/<mod>.node keeps the data — dereference
-          # whatever else might link, then refuse to ship a hard-link entry.
-          find "$RT/work/node_modules" -type d -path '*/build/*' \
+          # Android denies link(2) at extract time (the same restriction the
+          # session-persistence patch works around), while tar stores a
+          # hard-linked pair as a hard-link entry — the shipped install.sh once
+          # died mid-extract on the device (pre-dsh-0.1.3-alpha.2-g82a5fd6-1.2.8).
+          # Kept as packaging hygiene: drop any build intermediates a package
+          # might carry, dereference whatever else links, then refuse to ship a
+          # hard-link entry.
+          find "$RT/app/node_modules" -type d -path '*/build/*' \
             \( -name obj.target -o -name obj -o -name .deps \) -prune \
             -exec rm -rf {} +
           ARCHIVE="dsh-termux-runtime.tar.gz"
-          tar --hard-dereference -czf "$ARCHIVE" -C "$RT" node work install.sh scripts patches VERSION
+          tar --hard-dereference -czf "$ARCHIVE" -C "$RT" node app lib scripts patches install.sh VERSION
           # Buffered listing: never pipe tar into an early-exiting grep.
           LIST="$(tar -tvf "$ARCHIVE")"
           if grep -q ' link to ' <<< "$LIST"; then
@@ -254,7 +236,7 @@ jobs:
             grep ' link to ' <<< "$LIST" >&2
             exit 1
           fi
-          cp build/install.sh ./install.sh
+          cp packaging/install.sh ./install.sh
           echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
           ls -lh "$ARCHIVE"
 
@@ -262,13 +244,13 @@ jobs:
         if: steps.gate.outputs.build == '1'
         run: |
           set -euo pipefail
-          source scripts/patch-lib.sh
-          want=(node/bin/node work/node_modules/@deepseek-ai/dsh/lib/bin.js install.sh
-                scripts/update-dsh.sh scripts/common.sh scripts/patch-lib.sh VERSION)
+          source lib/patches.sh
+          want=(node/bin/node app/node_modules/@deepseek-ai/dsh/lib/bin.js install.sh
+                lib/common.sh lib/patches.sh scripts/update.sh VERSION)
           for entry in "${DSH_PATCH_SET[@]}"; do
             want+=("patches/${entry%%:*}")
             rest="${entry#*:}"
-            want+=("work/node_modules/@deepseek-ai/${rest%%:*}")
+            want+=("app/node_modules/@deepseek-ai/${rest%%:*}")
           done
           # Buffered listing, never piped into an early-exiting reader.
           LIST="$(tar -tzf "$ARCHIVE")"
@@ -293,11 +275,12 @@ jobs:
           printf '#!/bin/sh\nexit 0\n' > "$T/bin/grun"; chmod +x "$T/bin/grun"
           PATH="$T/bin:$PATH" HOME="$T/home" GLIBC_PREFIX=/ \
             bash ./install.sh -y -p "$ARCHIVE" \
-              --prefix "$T/prefix/dsh-termux-runtime" --bin "$T/bin2"
-          test -x "$T/prefix/dsh-termux-runtime/node/bin/node"
-          test -f "$T/prefix/dsh-termux-runtime/work/node_modules/@deepseek-ai/dsh/lib/bin.js"
+              --prefix "$T/prefix/dsh-termux" --bin "$T/bin2"
+          test -x "$T/prefix/dsh-termux/node/bin/node"
+          test -f "$T/prefix/dsh-termux/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
+          test -x "$T/prefix/dsh-termux/bin/dsh-open"
           grep -q '^exec ".*node/bin/node" --expose-internals ".*bin\.js" "\$@"' \
-            "$T/prefix/dsh-termux-runtime/work/dsh"
+            "$T/prefix/dsh-termux/bin/dsh"
           test -L "$T/bin2/dsh"
           echo "OK: installer smoke passed"
 
@@ -356,7 +339,7 @@ jobs:
             dsh web --port 3080
             ```
 
-            Installing rewrites `~/.local/opt/dsh-termux-runtime` (wiped and re-extracted), the `dsh` symlink in `~/.local/bin`, and one `# dsh-termux` PATH line in `~/.bashrc`. It never reads or writes `~/.dsh`, so sessions and settings survive both directions — but a newer dsh may write session records an older dsh will not read back.
+            Installing rewrites `~/.local/opt/dsh-termux` (wiped and re-extracted), the `dsh` symlink in `~/.local/bin`, and one `# dsh-termux` PATH line in `~/.bashrc`. It never reads or writes `~/.dsh`, so sessions and settings survive both directions — but a newer dsh may write session records an older dsh will not read back.
 
             ### Going back to stable
 
@@ -376,15 +359,6 @@ jobs:
           files: |
             ${{ env.ARCHIVE }}
             install.sh
-
-      # Same rationale as release.yml; also published on the pre channel so an
-      # 00-setup/update install of a pre dsh can resolve natives for it.
-      - name: Upload prebuilt natives asset
-        if: steps.gate.outputs.build == '1' && steps.mode.outputs.publish == '1' && steps.natives.outputs.natives-archive != ''
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          NATIVES_ARCHIVE: ${{ steps.natives.outputs.natives-archive }}
-        run: gh release upload "${{ steps.id.outputs.tag }}" "$NATIVES_ARCHIVE" --clobber
 
       - name: Summarize
         if: always()

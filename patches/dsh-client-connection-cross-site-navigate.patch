@@ -1,0 +1,24 @@
+diff --git a/dsh-client-connection/lib/index.js b/dsh-client-connection/lib/index.js
+index 02bad5a..e29cf78 100644
+--- a/dsh-client-connection/lib/index.js
++++ b/dsh-client-connection/lib/index.js
+@@ -238,7 +238,18 @@ function isTrustedApiRequest(request, trustedHosts, bindHost, protocol = "http:"
+ 	const hostUrl = parseAuthority(host, protocol);
+ 	if (hostUrl === void 0) return false;
+ 	if (!isLoopbackHostname(hostUrl.hostname) && !isTrustedAuthority(hostUrl, trustedHosts, protocol) && !isBindAddressAuthority(hostUrl, bindHost)) return false;
+-	if (header(request.headers, "sec-fetch-site") === "cross-site") return false;
++	if (header(request.headers, "sec-fetch-site") === "cross-site") {
++		// dsh-termux-cross-site-navigate: Android opens `dsh web` via a VIEW
++		// intent, which Chromium classifies as Sec-Fetch-Site: cross-site across
++		// the 303 redirect and reloads. Follow Fetch Metadata Resource Isolation
++		// Policy: exempt top-level GET/HEAD document navigations while still
++		// blocking cross-site fetch/XHR, WebSockets, iframes, subresources, and POST.
++		const method = request.method?.toUpperCase();
++		const isTopLevelNav = (method === "GET" || method === "HEAD")
++			&& header(request.headers, "sec-fetch-mode") === "navigate"
++			&& header(request.headers, "sec-fetch-dest") === "document";
++		if (!isTopLevelNav) return false;
++	}
+ 	const origin = header(request.headers, "origin");
+ 	if (origin === void 0) return true;
+ 	return isSameAuthorityOrigin(origin, host);

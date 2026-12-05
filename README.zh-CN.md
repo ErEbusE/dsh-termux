@@ -29,7 +29,7 @@ pkg install glibc-repo
 pkg install glibc glibc-runner
 git clone https://github.com/ErEbusE/dsh-termux.git
 cd dsh-termux
-bash scripts/00-setup.sh        # 加 -y 自动接受所有提示
+bash scripts/setup.sh           # 加 -y 自动接受所有提示
 ```
 
 区别:方案B 在安装时从 npm 解析 dsh(即当时发布的最新版),方案A 使用发版时的快照。两者最终布局相同,都带同一个内置更新器。
@@ -62,7 +62,7 @@ dsh,不下载新的 npm 包。
 | `-v, --version VER` | 直接安装某个精确版本(如 `0.1.1-rc.2`),不弹版本菜单 |
 | `-y, --yes` | 自动接受所有提示 |
 | `--self` | 从最新 release 刷新更新器 + 补丁集并直接应用(不做 npm 更新;`-t`/`-v` 被忽略) |
-| `--patch-set PATH` | 用本地补丁集(含 `scripts/` + `patches/` + `VERSION` 的目录或 `.tar.gz`)代替下载;隐含 `--self`,可离线 |
+| `--patch-set PATH` | 用本地补丁集(含 `lib/` + `scripts/update.sh` + `patches/` + `VERSION` 的目录或 `.tar.gz`)代替下载;隐含 `--self`,可离线 |
 | `--force` | 与 `--self`/`--patch-set` 同用:机件未变化时也强制重打 |
 | (不带 `-t`/`-v`) | 交互式版本菜单,回车默认 `latest` |
 
@@ -70,13 +70,13 @@ dsh,不下载新的 npm 包。
 
 ## 安装会在本地环境中做什么与卸载指导
 
-安装只改动三处:把自含的运行时(Node + 打过补丁的 dsh + 更新器)解包到 `~/.local/opt/dsh-termux-runtime/`,在 `~/.local/bin/dsh` 放一个命令符号链接,并在 `~/.bashrc` 末尾追加一行带 `# dsh-termux` 标记的 PATH 配置。dsh 自己的数据(配置、会话)独立存放在 `~/.dsh/`。
+安装只改动三处:把自含的运行时(Node + 打过补丁的 dsh + 启动器 + 更新器)解包到 `~/.local/opt/dsh-termux/`,在 `~/.local/bin/dsh` 放一个命令符号链接,并在 `~/.bashrc` 末尾追加一行带 `# dsh-termux` 标记的 PATH 配置。dsh 自己的数据(配置、会话)独立存放在 `~/.dsh/`。
 
 卸载——删除文件:
 
 ```sh
 rm ~/.local/bin/dsh
-rm -rf ~/.local/opt/dsh-termux-runtime
+rm -rf ~/.local/opt/dsh-termux
 rm -rf ~/.dsh    # dsh 的数据(配置/会话);确认不需要再删——删前仔细核对
 ```
 
@@ -94,7 +94,7 @@ rm -rf ~/.dsh    # dsh 的数据(配置/会话);确认不需要再删——删�
 1.1.0 之前的 runtime 没有包装脚本快捷方式:直接运行内置更新器——`bash ~/.local/opt/dsh-termux-runtime/scripts/update-dsh.sh -t next -y`。升到 1.1.0+ 后 `dsh update` 快捷方式会随每次更新自我保持;1.2.1 之前的 runtime 还没有补丁集自动刷新(更新会带着旧补丁集继续,并有提示),用方案A 重装一次即可全部补齐。
 
 **我的数据在哪里?**
-dsh 自身的数据在 `~/.dsh/`(上游默认);本项目的运行时在 `~/.local/opt/dsh-termux-runtime/`。
+dsh 自身的数据在 `~/.dsh/`(上游默认);本项目的运行时在 `~/.local/opt/dsh-termux/`。
 
 ## 贡献者指南
 
@@ -104,28 +104,34 @@ dsh 自身的数据在 `~/.dsh/`(上游默认);本项目的运行时在 `~/.loca
 
 ```
 dsh-termux/
+├─ lib/                      共享 Shell 库(脚本、打包与 CI 复用)
+│   ├─ common.sh             直执 Node、包装器与 $BROWSER 打开器、SemVer/下限校验
+│   └─ patches.sh            DSH_PATCH_SET 登记表与幂等 git-apply 工具
+├─ scripts/                  Termux 本地安装与维护脚本
+│   ├─ setup.sh              方案 B 入口:环境配置,串联下方安装流水线
+│   ├─ install-node.sh       下载 Node 并把 ELF interpreter 指向 Termux glibc
+│   ├─ install-dsh.sh        使用 --ignore-scripts 安装 @deepseek-ai/dsh 到 app/
+│   ├─ apply-patches.sh      向 app/node_modules 应用并校验安卓补丁
+│   ├─ wire-launcher.sh      生成 bin/dsh + bin/dsh-open、创建软链并配置 PATH
+│   ├─ update.sh             更新器:切换 dsh 版本 + 重打补丁 + --self 刷新
+│   └─ staging.sh            隔离试用环境管理(`dsh-staging`、`~/.dsh-staging`)
+├─ packaging/                CI / 发布打包与安装器(arm64 Linux)
+│   ├─ build-runtime.sh      构建运行时目录(node/ + app/ + 补丁 + 冒烟)
+│   ├─ build-patchset.sh     打包 dsh-termux-patches.tar.gz(供 --self 使用)
+│   ├─ package-runtime.sh    release 与 candidate 共用的打包、校验与安装冒烟
+│   ├─ require-free-tag.sh   发布 tag 冲突守卫
+│   └─ install.sh            自包含安装器(release 产物,同时内置于 tarball)
 ├─ patches/                  Android 补丁(作用于 dsh 的 npm 编译产物)
-├─ scripts/                  安装/更新流水线(在 Termux 上运行)
-│   ├─ 00-setup.sh           方案B 入口:环境配置,驱动 01→04
-│   ├─ 01-setup-glibc-node.sh   下载 Node 并把 ELF interpreter 指向 glibc
-│   ├─ 02-install-dsh.sh / 03-apply-patches.sh / 04-run-web.sh
-│   ├─ update-dsh.sh         更新器:版本切换 + 重打补丁 + 重写包装脚本
-│   └─ common.sh / patch-lib.sh  共享助手(包装脚本与 $BROWSER 打开器生成、
-│                                补丁登记表;CI 复用)
-├─ build/                    CI / 离线构建工具(arm64 Linux)
-│   ├─ build-runtime.sh      构建 release tarball(node + dsh + 补丁 + 校验)
-│   └─ install.sh            自包含安装器(release 产物,也在 tarball 内)
-├─ .github/workflows/        CI:静态门槛(verify)+ npm 补丁哨兵(patch-check)
-│                            + 稳定发布 + 源码构建 pre 发布
-├─ .test-install/            沙箱测试体系:六条路线 + serve.sh 人类点检
-├─ VERSION / NODE_VERSION    项目发布号(X.Y.Z;tag 为 dsh-<dsh 版本>-<VERSION>)/ 构建运行时使用的 Node 版本
+├─ tests/                    轻量化测试套件: run.sh(静态、单测、补丁矩阵、文档链接、隔离探针)
+├─ .github/workflows/        CI: verify + patch-check + candidate-artifact + release + pre-release
+├─ VERSION / NODE_VERSION    项目发布号 / 构建运行时钉选的 Node.js LTS 版本
 ├─ README.md / README.zh-CN.md   用户文档:安装 / 更新 / 卸载
 ├─ PATCHES.md                全部修复与适配的唯一索引 + 补丁机制
-├─ CONTRIBUTING.md           贡献者工作流:测试门槛、CI、发布
-└─ AGENTS.md                 AI 代理协议(测试真实性、沙箱边界)
+├─ CONTRIBUTING.md           贡献者工作流:测试、CI、发布
+└─ AGENTS.md                 AI 代理协议
 ```
 
-> 运行时产物(`node/`、`work/`、`downloads/`)构建在仓库之外——`~/.local/opt/dsh-termux-runtime/` 下。
+> 安装后的运行时目录位于 `~/.local/opt/dsh-termux/`,内部结构为 `bin/`(`dsh`、`dsh-open`)、`node/`、`app/`(`package.json`、`node_modules/`)、`lib/`、`scripts/update.sh`、`patches/`、`cache/` 与 `VERSION`。
 
 ## 可用性声明
 

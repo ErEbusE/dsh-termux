@@ -1,0 +1,20 @@
+diff --git a/dsh-experimental-liveshare/lib/index.js b/dsh-experimental-liveshare/lib/index.js
+index 5458216..157742c 100644
+--- a/dsh-experimental-liveshare/lib/index.js
++++ b/dsh-experimental-liveshare/lib/index.js
+@@ -3862,7 +3862,14 @@ function publishClaim(path, record, hostId) {
+ 		return true;
+ 	} catch (error) {
+ 		/* v8 ignore next -- POSIX-only failure path: a directory at the claim path refuses the write too. */
+-		if (error.code !== "EEXIST") throw error;
++		const errno = error && typeof error === "object" && "code" in error ? error.code : void 0;
++		if (errno !== void 0 && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP"].includes(errno)) {
++			// dsh-termux-liveshare-link-fallback: Android SELinux forbids hard links
++			// in app-private storage; fall back to same-directory renameSync().
++			renameSync(staged, path);
++			return true;
++		}
++		if (errno !== "EEXIST") throw error;
+ 		return false;
+ 	} finally {
+ 		rmSync(staged, { force: true });
