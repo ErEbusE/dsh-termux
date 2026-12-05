@@ -81,7 +81,9 @@ fi
 # --- Resolve tarball (explicit -p only, never hijack $PWD) -------------------
 DOWNLOADED=""
 cleanup() {
-  [ -n "$DOWNLOADED" ] && [ -f "$DOWNLOADED" ] && rm -f "$DOWNLOADED"
+  if [ -n "$DOWNLOADED" ] && [ -f "$DOWNLOADED" ]; then
+    rm -f "$DOWNLOADED"
+  fi
 }
 trap cleanup EXIT
 
@@ -181,7 +183,7 @@ fi
 # --- Self-check & summary ----------------------------------------------------
 PROJ_VER="$(tr -d '[:space:]' < "$PREFIX/VERSION" 2>/dev/null || echo unknown)"
 NODE_VER="$(run_glibc_node "$NODE_BIN" --version 2>/dev/null | tr -d '\r' || echo unknown)"
-DSH_VER="$("$WRAPPER" --version 2>/dev/null | tr -d '\r' || echo unknown)"
+DSH_VER="$(bash "$WRAPPER" --version 2>/dev/null | tr -d '\r' || echo unknown)"
 
 echo
 echo "==> Install complete."
