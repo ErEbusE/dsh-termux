@@ -7,8 +7,6 @@
 
 ### 主要变更
 
-- 适配 `@deepseek-ai/dsh` `0.2.2-rc.5`（`latest`/`next`）与 `0.2.3-alpha.3`（`alpha`），含拆分认证 `SameSite=Lax`、Android 跨站顶层导航放行、SQLite/LiveShare 硬链接回退、默认 `PATH` `bash` 及 `dsoffice` ELF 修复。
-- 升级内置 Node.js LTS 至 `24.23.0`（引擎校验 `^24.22.3 || >=26.13.1`），npm 支持下限提升至 `0.2.2-rc.5`。
-- 重构运行时目录为 `~/.local/opt/dsh-termux/`（`bin/`、`node/`、`app/`、`lib/`、`scripts/`、`patches/`、`cache/`）；安装旧目录 `~/.local/opt/dsh-termux-runtime` 的用户建议用新安装器重装（`~/.dsh` 数据不受影响）。
-- 重写 `dsh update` 为清晰子命令：`dsh update` / `dsh update patches` / `dsh update check`。
-- 新增 `scripts/staging.sh` 支持独立试用环境 `dsh-staging`（`~/.dsh-staging`）。
+- 适配 `@deepseek-ai/dsh` `0.2.3-alpha.4`（`alpha`）：上游将原子文件发布抽离至 `@deepseek-ai/dsh-util-file-operations`，新增条件补丁 `dsh-util-file-operations-link-fallback.patch`，并将 `dsh-fs-local-link-fallback.patch` 改为条件应用，同时兼容 `0.2.2-rc.5`（`latest`）至 `0.2.3-alpha.4+`。
+- 修复离线 `-p` 安装模式下 `EXIT` trap 在 `set -e` 下误返回非零退出码的问题。
+- 更新真机探针（`tests/probes.sh`）覆盖 `dsh-util-file-operations`；中英文 README 补充 `termux-glibc-nss-netd`（Android `netd` / VPN FakeIP 解析修复）说明与推荐。

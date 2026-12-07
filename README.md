@@ -97,6 +97,11 @@ rm -rf ~/.local/opt/dsh-termux
   请确保启动时 Termux 处于前台，或直接手动打开终端打印的 URL；也可使用 `dsh web --no-open`。
 - **更新时报补丁无法应用（version drift）？**
   说明上游新版改动了被补丁的文件，更新器已主动中止以避免运行异常。可提交 [Issue](https://github.com/ErEbusE/dsh-termux/issues)，或参考 [PATCHES.md](PATCHES.md) 再生补丁。
+- **网络请求偶发 5~15 秒 DNS 超时或无法走 Android VPN / FakeIP？**
+  Termux `glibc` 默认绕过 Android `netd`、直接向 `resolv.conf`（`8.8.8.8`）发裸 UDP 53 查询。推荐安装配套的 [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd)（免 root、无 `LD_PRELOAD`、直连 Android `netd`，原生兼容 VPN FakeIP 与网络切换）：
+  ```sh
+  curl -fsSL https://github.com/ErEbusE/termux-glibc-nss-netd/releases/latest/download/install.sh | bash
+  ```
 - **从旧版 `~/.local/opt/dsh-termux-runtime/` 升级？**
   直接使用上方一行安装命令重装到新目录 `~/.local/opt/dsh-termux/` 即可，`~/.dsh/` 会话与配置完全保留；确认无误后执行 `rm -rf ~/.local/opt/dsh-termux-runtime` 清理旧目录。
 
@@ -104,4 +109,5 @@ rm -rf ~/.local/opt/dsh-termux
 
 - [PATCHES.md](PATCHES.md)：Android 适配原理、补丁清单与再生方式
 - [CONTRIBUTING.md](CONTRIBUTING.md)：本地开发、`dsh-staging` 隔离试用、测试与发版指南
+- [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd)：推荐搭配的 Termux glibc NSS 模块，将域名解析接入 Android `netd`，修复 VPN FakeIP 与 DNS 超时问题
 - [LICENSE](LICENSE)：MIT 协议

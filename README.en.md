@@ -97,6 +97,11 @@ Then remove the `# dsh-termux` line from `~/.bashrc`.
   Keep Termux in the foreground when launching, or open the printed URL manually (you can also pass `dsh web --no-open`).
 - **Update stopped with a patch drift error?**
   Upstream changed a patched file and the updater stopped safely. File an [issue](https://github.com/ErEbusE/dsh-termux/issues) or regenerate the patch per [PATCHES.md](PATCHES.md).
+- **Slow 5–15s DNS timeouts or requests bypassing Android VPN / FakeIP?**
+  Termux's `glibc` bypasses Android `netd` and sends raw UDP 53 queries to `resolv.conf` (`8.8.8.8`). Installing the companion [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd) module is recommended (no root, no `LD_PRELOAD`, bridges glibc DNS to Android `netd` with native VPN FakeIP and network-switch support):
+  ```sh
+  curl -fsSL https://github.com/ErEbusE/termux-glibc-nss-netd/releases/latest/download/install.sh | bash
+  ```
 - **Upgrading from legacy `~/.local/opt/dsh-termux-runtime/`?**
   Re-run the one-liner above to install into `~/.local/opt/dsh-termux/` (`~/.dsh/` is untouched), then remove the old directory with `rm -rf ~/.local/opt/dsh-termux-runtime`.
 
@@ -104,4 +109,5 @@ Then remove the `# dsh-termux` line from `~/.bashrc`.
 
 - [PATCHES.md](PATCHES.md): Android adaptations, patch index, and regeneration guide
 - [CONTRIBUTING.md](CONTRIBUTING.md): local development, `dsh-staging`, testing, and releases
+- [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd): recommended companion glibc NSS module bridging DNS to Android `netd` (fixes VPN FakeIP & DNS timeouts)
 - [LICENSE](LICENSE): MIT License

@@ -52,31 +52,80 @@ import { pathToFileURL } from "node:url";
 const [workDir, tmpDir] = process.argv.slice(2);
 const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).href;
 
-// Probe 1: dsh-fs-local writeText (createIfAbsent) survives EACCES: link
+// Probe 1: dsh-fs-local / dsh-util-file-operations write (createIfAbsent) survives EACCES: link
 {
-  const { LocalFileSystem } = await import(pkgUrl("@deepseek-ai/dsh-fs-local/lib/index.js"));
   const dest = path.join(tmpDir, "fs-local-create.txt");
   const eaccesLink = async () => {
     const err = new Error("EACCES: permission denied, link");
     err.code = "EACCES";
     throw err;
   };
-  const receiver = {
-    withLock: (_key, fn) => fn(),
-    writeTarget: async () => null,
-    config: { diffBasisMaxBytes: 1024 },
-    internals: { linkFile: eaccesLink },
-    versionAfterWrite: () => "ok",
-  };
-  const res = await LocalFileSystem.prototype.writeText.call(
-    receiver,
-    { targetKey: dest, displayPath: dest },
-    "hello-termux\n",
-    { kind: "createIfAbsent" }
-  );
-  assert.equal(res.operation, "create");
-  assert.equal(fs.readFileSync(dest, "utf8"), "hello-termux\n");
-  console.log("OK [probe]: dsh-fs-local createIfAbsent falls back to rename on EACCES: link");
+  const fileOpsFile = path.join(workDir, "node_modules/@deepseek-ai/dsh-util-file-operations/lib/index.js");
+  if (fs.existsSync(fileOpsFile)) {
+    const fileOpsSrc = fs.readFileSync(fileOpsFile, "utf8");
+    assert.match(fileOpsSrc, /dsh-termux-file-ops-link-fallback/, "missing file-operations link-fallback marker");
+    const { fileOperation } = await import(pkgUrl("@deepseek-ai/dsh-util-file-operations/lib/index.js"));
+    const fsPromises = await import("node:fs/promises");
+    const res = await fileOperation(
+      {
+        op: "write",
+        path: dest,
+        display: dest,
+        content: "hello-termux\n",
+        expected: { kind: "createIfAbsent" },
+        basisMaxBytes: 1024,
+      },
+      {
+        fs: fsPromises,
+        path,
+        platform: process.platform,
+        cwd: tmpDir,
+        hooks: { linkFile: eaccesLink },
+      }
+    );
+    assert.equal(res.operation, "create");
+    assert.equal(fs.readFileSync(dest, "utf8"), "hello-termux\n");
+    await assert.rejects(
+      () =>
+        fileOperation(
+          {
+            op: "write",
+            path: dest,
+            display: dest,
+            content: "overwrite-attempt\n",
+            expected: { kind: "createIfAbsent" },
+            basisMaxBytes: 1024,
+          },
+          {
+            fs: fsPromises,
+            path,
+            platform: process.platform,
+            cwd: tmpDir,
+            hooks: { linkFile: eaccesLink },
+          }
+        ),
+      (err) => err && err.code === "FS_NOT_OBSERVED"
+    );
+    console.log("OK [probe]: dsh-util-file-operations createIfAbsent falls back to rename on EACCES: link");
+  } else {
+    const { LocalFileSystem } = await import(pkgUrl("@deepseek-ai/dsh-fs-local/lib/index.js"));
+    const receiver = {
+      withLock: (_key, fn) => fn(),
+      writeTarget: async () => null,
+      config: { diffBasisMaxBytes: 1024 },
+      internals: { linkFile: eaccesLink },
+      versionAfterWrite: () => "ok",
+    };
+    const res = await LocalFileSystem.prototype.writeText.call(
+      receiver,
+      { targetKey: dest, displayPath: dest },
+      "hello-termux\n",
+      { kind: "createIfAbsent" }
+    );
+    assert.equal(res.operation, "create");
+    assert.equal(fs.readFileSync(dest, "utf8"), "hello-termux\n");
+    console.log("OK [probe]: dsh-fs-local createIfAbsent falls back to rename on EACCES: link");
+  }
 }
 
 // Probe 2: dsh-sandbox-local Landlock grants include os.tmpdir() and allow writing $TMPDIR

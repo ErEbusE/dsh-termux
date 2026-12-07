@@ -1,0 +1,21 @@
+diff --git a/dsh-util-file-operations/lib/index.js b/dsh-util-file-operations/lib/index.js
+index 9ac229a..56ab794 100644
+--- a/dsh-util-file-operations/lib/index.js
++++ b/dsh-util-file-operations/lib/index.js
+@@ -279,7 +279,15 @@ async function fileOperation(request, env) {
+ 			if (options.createIfAbsent === true) try {
+ 				await (hooks.linkFile ?? fs.link)(tempPath, path);
+ 			} catch (error) {
+-				await guardedCreateFailure(error, path, display);
++				// dsh-termux-file-ops-link-fallback: Android SELinux forbids hardlink(2)
++				const errno = codeOf(error);
++				const platformLinkDenied = typeof errno === "string" && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP"].includes(errno);
++				if (platformLinkDenied) try {
++					await fs.rename(tempPath, path);
++				} catch (renameError) {
++					await guardedCreateFailure(renameError, path, display);
++				}
++				else await guardedCreateFailure(error, path, display);
+ 			}
+ 			else if (platform === "win32" && existingDestination && hooks.replaceFile !== void 0) try {
+ 				await hooks.replaceFile(path, tempPath);

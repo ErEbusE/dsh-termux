@@ -221,7 +221,10 @@ DSH_PATCH_SET=(
   # verify() only. Patched so the bundled copy cannot silently resurrect the
   # EACCES if publishing ever moves into the worker.
   "dsh-session-persistence-jsonl-worker-link-fallback.patch:dsh-session-persistence-jsonl/lib/worker.cjs:dsh-termux-session-worker-link-rename-015:await internals.fs.link(staged, currentPath)"
-  "dsh-fs-local-link-fallback.patch:dsh-fs-local/lib/index.js:platformLinkDenied"
+  # 0.2.2..0.2.3-alpha.3 keep writeFileAtomic in dsh-fs-local; 0.2.3-alpha.4+
+  # extracted shared file operations into dsh-util-file-operations.
+  "dsh-fs-local-link-fallback.patch:dsh-fs-local/lib/index.js:platformLinkDenied:await linkFile(tempPath, absolutePath);"
+  "dsh-util-file-operations-link-fallback.patch:dsh-util-file-operations/lib/index.js:dsh-termux-file-ops-link-fallback:await (hooks.linkFile ?? fs.link)(tempPath, path);"
   "dsh-sandbox-local-landlock-tmpdir.patch:dsh-sandbox-local/lib/index.js:dsh-termux-landlock-tmpdir"
   # Browser-session cookie: Android intent navigation is cross-site, so a
   # SameSite=Strict cookie is withheld on the 303 redirect after token exchange.
