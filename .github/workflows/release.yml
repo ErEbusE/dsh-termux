@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       dsh_version:
-        description: 'dsh npm spec (blank = vars.DSH_RELEASE_SPEC or @deepseek-ai/dsh@latest)'
+        description: 'dsh npm spec (blank = DSH_VERSION file, then vars.DSH_RELEASE_SPEC, else @deepseek-ai/dsh@latest)'
         required: false
         default: ''
       tag:
@@ -36,6 +36,7 @@ jobs:
     permissions:
       contents: write
     env:
+      EVENT_NAME: ${{ github.event_name }}
       INPUT_DSH_VERSION: ${{ github.event.inputs.dsh_version }}
       RELEASE_SPEC_DEFAULT: ${{ vars.DSH_RELEASE_SPEC }}
       INPUT_TAG: ${{ github.event.inputs.tag }}
@@ -52,12 +53,29 @@ jobs:
           set -euo pipefail
           PV="$(tr -d '[:space:]' < VERSION)"
           TAG="${INPUT_TAG:-v${PV}}"
-          DSH_SPEC="${INPUT_DSH_VERSION:-${RELEASE_SPEC_DEFAULT:-@deepseek-ai/dsh@latest}}"
+          FILE_DSH_SPEC="$(tr -d '[:space:]' < DSH_VERSION 2>/dev/null || true)"
+          DSH_SPEC="${INPUT_DSH_VERSION:-${FILE_DSH_SPEC:-${RELEASE_SPEC_DEFAULT:-@deepseek-ai/dsh@latest}}}"
           NODE_VER="${INPUT_NODE_VERSION:-$(tr -d '[:space:]' < NODE_VERSION)}"
+          FULL_SHA="$(git rev-parse HEAD)"
           SHA="$(git rev-parse --short HEAD)"
 
-          # Fail in seconds if this tag already exists (forgot to bump VERSION?).
-          bash packaging/require-free-tag.sh "$TAG"
+          SKIP="false"
+          if [ "$EVENT_NAME" = "push" ]; then
+            # If TAG already exists and points at this exact commit (e.g. syncing
+            # `release` after a workflow_dispatch release), exit cleanly without
+            # failing on require-free-tag.sh. If TAG points at a DIFFERENT commit,
+            # require-free-tag.sh below still fails loudly (forgot to bump VERSION).
+            TAG_SHA="$(git ls-remote --tags origin "refs/tags/${TAG}^{}" "refs/tags/${TAG}" 2>/dev/null \
+              | awk 'END { print $1 }')"
+            if [ -n "$TAG_SHA" ] && [ "$TAG_SHA" = "$FULL_SHA" ]; then
+              echo "Tag ${TAG} already points to HEAD (${SHA}); release already published — skipping."
+              SKIP="true"
+            fi
+          fi
+          if [ "$SKIP" != "true" ]; then
+            # Fail in seconds if this tag already exists (forgot to bump VERSION?).
+            bash packaging/require-free-tag.sh "$TAG"
+          fi
 
           {
             echo "project_version=$PV"
@@ -65,10 +83,13 @@ jobs:
             echo "dsh_spec=$DSH_SPEC"
             echo "node_version=$NODE_VER"
             echo "sha=$SHA"
+            echo "full_sha=$FULL_SHA"
+            echo "skip=$SKIP"
           } >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG  dsh_spec=$DSH_SPEC  node=$NODE_VER  sha=$SHA"
+          echo "tag=$TAG  dsh_spec=$DSH_SPEC  node=$NODE_VER  sha=$SHA  skip=$SKIP"
 
       - name: Build runtime (node + app + patches)
+        if: ${{ steps.meta.outputs.skip != 'true' }}
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
           DSH_NODE_VERSION: ${{ steps.meta.outputs.node_version }}
@@ -77,6 +98,7 @@ jobs:
 
       - name: Resolve bundled dsh version
         id: dshver
+        if: ${{ steps.meta.outputs.skip != 'true' }}
         run: |
           set -euo pipefail
           RT="${{ github.workspace }}/dsh-termux"
@@ -85,21 +107,25 @@ jobs:
           echo "dsh_resolved=$DSH_RESOLVED" >> "$GITHUB_OUTPUT"
 
       - name: Stage release artifacts
+        if: ${{ steps.meta.outputs.skip != 'true' }}
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
         run: bash packaging/package-runtime.sh stage
 
       - name: Verify tarball structure
+        if: ${{ steps.meta.outputs.skip != 'true' }}
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
         run: bash packaging/package-runtime.sh verify
 
       - name: Installer smoke test
+        if: ${{ steps.meta.outputs.skip != 'true' }}
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
         run: bash packaging/package-runtime.sh smoke
 
       - name: Assemble release body
+        if: ${{ steps.meta.outputs.skip != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -155,6 +181,7 @@ jobs:
           SHA: ${{ steps.meta.outputs.sha }}
 
       - name: Create GitHub Release
+        if: ${{ steps.meta.outputs.skip != 'true' }}
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
@@ -165,3 +192,26 @@ jobs:
             ${{ env.ARCHIVE }}
             ${{ env.PATCH_ARCHIVE }}
             install.sh
+
+      - name: Sync release branch (workflow_dispatch)
+        if: ${{ steps.meta.outputs.skip != 'true' && github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/release' }}
+        env:
+          FULL_SHA: ${{ steps.meta.outputs.full_sha }}
+        run: |
+          set -euo pipefail
+          CURRENT_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/refs/heads/release" --jq '.object.sha' 2>/dev/null || true)"
+          if [ "$CURRENT_SHA" = "$FULL_SHA" ]; then
+            echo "release branch already points to ${FULL_SHA}"
+            exit 0
+          fi
+          if [ -z "$CURRENT_SHA" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" \
+              -f ref="refs/heads/release" \
+              -f sha="$FULL_SHA" >/dev/null
+            echo "Created release branch at ${FULL_SHA}"
+          elif gh api "repos/${GITHUB_REPOSITORY}/git/refs/heads/release" \
+            -X PATCH -f sha="$FULL_SHA" -F force=false >/dev/null; then
+            echo "Fast-forwarded release branch: ${CURRENT_SHA} -> ${FULL_SHA}"
+          else
+            echo "::warning::Could not fast-forward release branch (${CURRENT_SHA} -> ${FULL_SHA}); release was already published, sync manually if desired."
+          fi

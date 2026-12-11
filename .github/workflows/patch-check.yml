@@ -41,6 +41,7 @@ on:
     paths:
       - 'patches/**'
       - 'lib/patches.sh'
+      - 'DSH_VERSION'
       # The boot smoke runs under this Node; a version bump must be re-smoked.
       - 'NODE_VERSION'
       # A VERSION bump means this branch is about to cut a release: verify the
@@ -52,14 +53,15 @@ on:
     paths:
       - 'patches/**'
       - 'lib/patches.sh'
+      - 'DSH_VERSION'
       - 'NODE_VERSION'
       - '.github/workflows/patch-check.yml'
   workflow_dispatch:
     inputs:
       dsh_version:
-        description: 'dsh npm spec to install (e.g. @deepseek-ai/dsh@next)'
+        description: 'dsh npm spec to install (blank = DSH_VERSION file, else @deepseek-ai/dsh@latest)'
         required: false
-        default: '@deepseek-ai/dsh@latest'
+        default: ''
 
 permissions:
   contents: read
@@ -93,9 +95,11 @@ jobs:
 
       - name: Install dsh (--ignore-scripts)
         env:
-          DSH_SPEC: ${{ github.event.inputs.dsh_version || '@deepseek-ai/dsh@latest' }}
+          INPUT_DSH_VERSION: ${{ github.event.inputs.dsh_version }}
         run: |
           set -euo pipefail
+          FILE_DSH_SPEC="$(tr -d '[:space:]' < DSH_VERSION 2>/dev/null || true)"
+          DSH_SPEC="${INPUT_DSH_VERSION:-${FILE_DSH_SPEC:-@deepseek-ai/dsh@latest}}"
           cd work
           npm init -y >/dev/null
           npm install "$DSH_SPEC" --ignore-scripts --no-audit --no-fund
@@ -220,9 +224,11 @@ jobs:
       - name: Summarize
         if: always()
         env:
-          DSH_SPEC: ${{ github.event.inputs.dsh_version || '@deepseek-ai/dsh@latest' }}
+          INPUT_DSH_VERSION: ${{ github.event.inputs.dsh_version }}
         run: |
           set -euo pipefail
+          FILE_DSH_SPEC="$(tr -d '[:space:]' < DSH_VERSION 2>/dev/null || true)"
+          DSH_SPEC="${INPUT_DSH_VERSION:-${FILE_DSH_SPEC:-@deepseek-ai/dsh@latest}}"
           resolved="$(node -p "require('$GITHUB_WORKSPACE/work/node_modules/@deepseek-ai/dsh/package.json').version" 2>/dev/null || echo '<not installed>')"
           {
             echo "### patch-check (${{ github.event_name }})"

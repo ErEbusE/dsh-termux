@@ -121,7 +121,14 @@ blob="{ next: '0.2.2-rc.5', latest: '0.2.2-rc.5', alpha: '0.2.3-alpha.3' }"
 if dsh_dist_tag_version nonexistent "$blob" >/dev/null 2>&1; then
   fail "dist-tag nonexistent should fail"
 fi
-echo "OK: semver, support floor ($DSH_NPM_SUPPORT_FLOOR), spec & dist-tag helpers"
+DSH_PIN="$(tr -d '[:space:]' < "$REPO/DSH_VERSION")"
+dsh_pin_ver="$(dsh_spec_version "$DSH_PIN")" || fail "DSH_VERSION '$DSH_PIN' is not a valid scoped spec"
+[ -n "$dsh_pin_ver" ] || fail "DSH_VERSION '$DSH_PIN' lacks a version or dist-tag"
+if _dsh_semver_parts "$dsh_pin_ver" >/dev/null 2>&1; then
+  rc=0; dsh_version_below_floor "$dsh_pin_ver" || rc=$?
+  [ "$rc" = 1 ] || fail "DSH_VERSION '$DSH_PIN' is below support floor ($DSH_NPM_SUPPORT_FLOOR)"
+fi
+echo "OK: semver, support floor ($DSH_NPM_SUPPORT_FLOOR), spec & dist-tag helpers (DSH_VERSION=$DSH_PIN)"
 
 # --- 5. Patch helper regression guard (silent git-apply skip must fail) -----
 entry="${DSH_PATCH_SET[0]}"

@@ -24,7 +24,7 @@
 # Env:
 #   DSH_RUNTIME_DIR   where the runtime is built (default ./dsh-termux)
 #   DSH_NODE_VERSION  node version to fetch (default: NODE_VERSION file)
-#   DSH_DSH_VERSION   dsh npm spec to install (default @deepseek-ai/dsh@latest)
+#   DSH_DSH_VERSION   dsh npm spec to install (default: DSH_VERSION file, else @deepseek-ai/dsh@latest)
 #   DSH_SOURCE_TREE   build FROM SOURCE instead of npm: path to an upstream
 #                     checkout that has already been built and packed (see
 #                     stage_from_source below). Ignored when unset, which is
@@ -40,7 +40,9 @@ RUNTIME_DIR="${DSH_RUNTIME_DIR:-$BASE_DIR/dsh-termux}"
 # Node 版本单一事实源: 仓库根 NODE_VERSION 文件 (DSH_NODE_VERSION 仍可覆盖)。
 NODE_VERSION="${DSH_NODE_VERSION:-$(tr -d '[:space:]' < "$BASE_DIR/NODE_VERSION" 2>/dev/null || true)}"
 [ -n "$NODE_VERSION" ] || { echo "!! NODE_VERSION file missing/empty at $BASE_DIR/NODE_VERSION" >&2; exit 1; }
-DSH_VERSION="${DSH_DSH_VERSION:-@deepseek-ai/dsh@latest}"
+# dsh 目标 spec 单一事实源: 仓库根 DSH_VERSION 文件 (DSH_DSH_VERSION 仍可覆盖)。
+DSH_VERSION_FILE="$(tr -d '[:space:]' < "$BASE_DIR/DSH_VERSION" 2>/dev/null || true)"
+DSH_VERSION="${DSH_DSH_VERSION:-${DSH_VERSION_FILE:-@deepseek-ai/dsh@latest}}"
 SOURCE_TREE="${DSH_SOURCE_TREE:-}"
 
 NODE_ROOT="$RUNTIME_DIR/node"

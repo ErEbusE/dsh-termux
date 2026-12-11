@@ -12,6 +12,7 @@ dsh-termux/
 ├─ patches/         作用于 @deepseek-ai/* 编译产物的 Android 补丁
 ├─ tests/           轻量化测试套件（run.sh：static / unit / matrix / docs / probe）
 ├─ VERSION          项目 SemVer 版本号（发版 tag 为 v<VERSION>）
+├─ DSH_VERSION      Release 默认内置的 @deepseek-ai/dsh npm spec
 ├─ NODE_VERSION     运行时内置的 Node.js LTS 版本
 └─ RELEASE_NOTES.md 待发版说明（CI 自动嵌入 GitHub Release 正文顶部）
 ```
@@ -59,14 +60,14 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 `main` 仅做开发集成，**不会触发发版**；正式发版由专用 `release` 分支驱动：
 
 1. 在 `main` 上确认 `bash tests/run.sh` 全绿并在真机通过 `dsh-staging` 验收。
-2. 更新 [RELEASE_NOTES.md](RELEASE_NOTES.md) 写明本次变更要点（支持完整 Markdown，维护者或 Agent 均可编辑）。
-3. 如本次包含本项目代码/补丁变更，单独提交一次 `VERSION` bump（如 `2.0.0`）。
-4. 将 `release` 分支快进到目标提交并推送，即自动触发 `release.yml` 构建发布：
+2. 更新 [RELEASE_NOTES.md](RELEASE_NOTES.md) 写明本次变更要点（支持完整 Markdown，维护者或 Agent 均可编辑）；如需切换内置上游版本，同步更新根目录 `DSH_VERSION`（如 `@deepseek-ai/dsh@0.3.0-alpha.1` 或 `@deepseek-ai/dsh@latest`）。
+3. 如本次包含本项目代码/补丁变更，单独提交一次 `VERSION` bump（如 `2.0.2`）。
+4. 将 `release` 分支快进到目标提交并推送，即自动触发 `release.yml` 按 `DSH_VERSION` 构建发布：
    ```sh
    git checkout -B release main
    git push origin release
    ```
-5. 若只需跟随上游 `dsh` 新版重打快照，也可在 GitHub Actions 手动 dispatch `release.yml`（可指定 `dsh_version`、`tag`、`notes`）。
+5. 若需临时覆盖构建参数，也可在 GitHub Actions 手动 dispatch `release.yml`（可指定 `dsh_version`、`tag`、`notes`）；发布成功后 CI 会通过 `GITHUB_TOKEN` 自动将 `release` 分支快进到本次发布提交，不再与 `main` / Tag 脱节。此外，若将 `release` 分支补推到已发布相同 Tag 的提交，`release.yml` 会幂等跳过而不报红。
 
 ## 提交规范
 
