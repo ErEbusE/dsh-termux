@@ -468,6 +468,7 @@ cmd_dsh() {
 
   new_ver="$(local_dsh_version)"
   echo "==> Done: dsh ${current_ver} -> ${new_ver}"
+  dsh_warn_removed_agent_loop_agents "$target_ver" "${DSH_HOME:-$HOME/.dsh}" || true
   echo "    Start web UI:  dsh web --port ${DSH_WEB_PORT:-3080}"
 }
 

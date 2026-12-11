@@ -11,7 +11,7 @@
 |---|---|---|---|---|
 | 1 | 会话保存、文件写入、SQLite 归档与 LiveShare 报 `EACCES: link` | Android SELinux 禁止应用私有目录创建硬链接 | 捕获 `EACCES`/`EPERM`/`ENOTSUP`/`EOPNOTSUPP` 回退到同目录 `rename()`/`renameSync()` | 见 [硬链接回退补丁](#1-硬链接-eacces-回退) |
 | 2 | 附件图片保存与 `read_image` 失败 | `dsh-attachment-local` 逐级 `fsync` 祖先目录到 `/`（`/data/data` 无读权限）且用 `link()` 发布 | 遇不可读祖先目录停止向上 `fsync`；发布回退 `rename()`，别名回退复制 | `dsh-attachment-local-*.patch` |
-| 3 | `workspace-write` 沙箱下无法写 `$TMPDIR` | Landlock 规则仅授权 `/tmp`，遗漏 Termux 的 `os.tmpdir()`（`$PREFIX/tmp`） | 在 `landlockProfileArgs` 加入 `tmpdir()` | `dsh-sandbox-local-landlock-tmpdir.patch` |
+| 3 | `workspace-write` 沙箱下无法写 `$TMPDIR`、受限 Agent 终端报 `HISTFILE` 权限错误 | Landlock 仅授权 `/tmp` 遗漏 `os.tmpdir()`（`$PREFIX/tmp`）；`dsh-api-terminal-controller` 又将 `HISTFILE` 写死 `/tmp` | 在 `landlockProfileArgs` 加入 `tmpdir()`；将受限终端 `historyFile` 改为 `os.tmpdir()` | `dsh-sandbox-local-landlock-tmpdir.patch`、`dsh-api-terminal-controller-history-tmpdir.patch` |
 | 4 | `dsh web` 自动打开浏览器报 401 或纯文本 `forbidden`（403） | Android `VIEW` Intent 导航被 Chromium 标为 `Sec-Fetch-Site: cross-site`，既拒发 `SameSite=Strict` Cookie，又触发 `0.2.3+` 的跨站拦截 | 会话 Cookie 改为 `SameSite=Lax`；仅豁免顶层 `GET`/`HEAD` 文档导航 | 见 [浏览器认证与跨站导航](#4-浏览器认证与跨站顶层导航) |
 | 5 | persistent bash / `dsh-terminal-bash` 启动报 `ENOENT` | 上游硬编码 `DEFAULT_BASH_SHELL = "/bin/bash"`，Termux 无此路径 | 改为 `"bash"`，通过 `PATH` 解析 | `dsh-terminal-bash-default-shell.patch` |
 | 6 | 辅助子进程与 `dsoffice` 执行失败 / 参数被拆词 | `grun` 使 `process.execPath` 指向 `ld.so`；`0.2.3+` 新增动态 glibc ELF `dsoffice` | `patchelf --set-interpreter` 指向 Termux glibc loader 并直执 | [lib/common.sh](lib/common.sh) |
@@ -26,7 +26,7 @@
 
 ### 1. 硬链接 EACCES 回退
 
-Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 7 个补丁在平台拒绝硬链接时回退到同文件系统原子 `rename()` / `renameSync()`（不改动 `EEXIST` 等原有语义）：
+Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 9 个补丁在平台拒绝硬链接时回退到同文件系统原子 `rename()` / `renameSync()`（不改动 `EEXIST` 等原有语义）：
 
 | 补丁文件 | 目标文件 | 说明 |
 |---|---|---|
@@ -35,6 +35,8 @@ Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 7
 | `dsh-session-persistence-jsonl-worker-link-fallback.patch` | `dsh-session-persistence-jsonl/lib/worker.cjs` | 迁移校验 Worker 内同路径副本（条件应用） |
 | `dsh-fs-local-link-fallback.patch` | `dsh-fs-local/lib/index.js` | `0.2.2`–`0.2.3-alpha.3` `writeFileAtomic` 的 `options.createIfAbsent` 发布路径（条件应用） |
 | `dsh-util-file-operations-link-fallback.patch` | `dsh-util-file-operations/lib/index.js` | `0.2.3-alpha.4+` 共享文件操作 `publish` 的 `createIfAbsent` 发布路径（条件应用；仅使用函数内局部变量以兼容远端环境源码求值） |
+| `dsh-exec-host-daemon-link-fallback.patch` | `dsh-exec-host/lib/daemon.js` | `0.3.0+` `dsh-exec-host` 打包守护进程内嵌的 `fileOperation` `createIfAbsent` 发布路径（条件应用；仅使用函数内局部变量） |
+| `dsh-exec-host-ssh-link-fallback.patch` | `dsh-exec-host-ssh/lib/index.js` | `0.3.0+` SSH 远端引导脚本首次落盘 `daemon.js` 的 `fs.linkSync` 回退（条件应用；兼容 SSH 连接另一台 Termux 设备，持锁下先确认目标不存在再 `renameSync`） |
 | `dsh-session-persistence-sqlite-link-fallback.patch` | `dsh-session-persistence-sqlite/lib/index.js` | `0.2.3+` SQLite 会话归档与路由标记发布（条件应用） |
 | `dsh-experimental-liveshare-link-fallback.patch` | `dsh-experimental-liveshare/lib/index.js` | `0.2.3+` LiveShare `publishClaim` 的 `linkSync`（条件应用） |
 
@@ -46,6 +48,7 @@ Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 7
 ### 3. Landlock `$TMPDIR` 授权
 
 - `dsh-sandbox-local-landlock-tmpdir.patch`：`landlockProfileArgs` 在 `workspace-write` 模式下追加 `tmpdir()`，使受限子进程可正常使用 `$TMPDIR`（`mktemp` 等）。规则在 `execve` 时绑定至 inode，子进程修改环境变量无法扩大权限。
+- `dsh-api-terminal-controller-history-tmpdir.patch`：受限 Agent 终端（`workspace-write`）原先将 bash `HISTFILE` 硬编码到 `/tmp/dsh-agent-history-${id}`（Termux `/tmp` 不可写，导致每条命令后报 `Permission denied`）；改为动态 `import("node:os")` 取 `tmpdir()`，落入已由 Landlock 放行的 `$PREFIX/tmp`，并在终端退出后由 `removeHistory()` 正常清理。
 
 ### 4. 浏览器认证与跨站顶层导航
 
@@ -53,7 +56,8 @@ Android 通过 `android.intent.action.VIEW` 拉起浏览器，Chromium 将该次
 
 - `dsh-client-connection-samesite-lax.patch`（`0.2.2`，条件 `dsh-auth-`）
 - `dsh-host-authentication-token-samesite-lax.patch`（`0.2.3+`，条件 `dsh-auth-`）
-- `dsh-client-remote-connection-samesite-lax.patch`（`0.2.3+`，条件 `createSessionCookie(request, secure)`）
+- `dsh-client-remote-connection-samesite-lax.patch`（`0.2.3-alpha.3`–`0.2.3-alpha.4`，条件 `createSessionCookie(request, secure)`）
+- `dsh-client-remote-connection-sign-cookie-samesite-lax.patch`（`0.3.0+`，条件 `signCookie(payload, secure)`）
   将浏览器会话 Cookie 从 `SameSite=Strict` 改为 `SameSite=Lax`（跨站 `fetch`/XHR/表单 `POST` 仍不携带）。
 - `dsh-client-connection-cross-site-navigate.patch`（`0.2.3+`，条件 `ctx.on("webserver/authorize",`）：遵循 W3C Fetch Metadata Resource Isolation Policy，在 `isTrustedApiRequest` 中仅豁免顶层 `GET`/`HEAD` 文档导航（`Sec-Fetch-Mode: navigate` 且 `Sec-Fetch-Dest: document`），所有跨站 `fetch`/XHR、WebSocket、`iframe` 与 `POST` 仍一律 `403` 拦截，且 `GET /` 仍须通过 `HttpOnly` 会话 Cookie 认证。
 

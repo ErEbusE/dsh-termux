@@ -1,0 +1,16 @@
+diff --git a/dsh-api-terminal-controller/lib/index.js b/dsh-api-terminal-controller/lib/index.js
+index 7d95b53..a3e073b 100644
+--- a/dsh-api-terminal-controller/lib/index.js
++++ b/dsh-api-terminal-controller/lib/index.js
+@@ -1523,7 +1523,10 @@ let TerminalController = (() => {
+ 			const shell = await this.agentShell(agent, request.preferredShells, signal);
+ 			const argv = await this.confine(agent, [shell.path, ...shell.args], request.policy, signal);
+ 			const { platform } = await subprocess.terminalEnvironment(signal);
+-			const historyFile = `/tmp/dsh-agent-history-${id}`;
++			// dsh-termux-terminal-history-tmpdir: Termux /tmp is not writable; use os.tmpdir()
++			// ($PREFIX/tmp, granted rw by dsh-sandbox-local-landlock-tmpdir.patch).
++			const { tmpdir } = await import("node:os");
++			const historyFile = `${tmpdir().replace(/\/+$/, "")}/dsh-agent-history-${id}`;
+ 			const keepsHistory = platform === "posix" && request.policy.mode === "workspace-write";
+ 			const history = platform === "posix" && request.policy.mode !== "danger-full-access" ? { HISTFILE: keepsHistory ? historyFile : "" } : {};
+ 			return {

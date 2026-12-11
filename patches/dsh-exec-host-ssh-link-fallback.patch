@@ -1,0 +1,18 @@
+diff --git a/dsh-exec-host-ssh/lib/index.js b/dsh-exec-host-ssh/lib/index.js
+index df7c8d7..fbcf566 100644
+--- a/dsh-exec-host-ssh/lib/index.js
++++ b/dsh-exec-host-ssh/lib/index.js
+@@ -756,7 +756,12 @@ const downloadRipgrep = ${downloadRipgrep.toString()};
+         if (!matchesBundle(current)) {
+           if (current === null) {
+             try { fs.linkSync(temporary, daemonPath); }
+-            catch (error) { if (error.code !== 'EEXIST') throw error; }
++            catch (error) {
++              // dsh-termux-exec-host-ssh-link-fallback: Android SELinux forbids hardlink(2)
++              if (error.code === 'EACCES' || error.code === 'EPERM' || error.code === 'ENOTSUP' || error.code === 'EOPNOTSUPP') {
++                if (inspect() === null) fs.renameSync(temporary, daemonPath);
++              } else if (error.code !== 'EEXIST') throw error;
++            }
+           } else if (matchesPrevious(current)) {
+             fs.renameSync(temporary, daemonPath);
+           } else incompatible('daemon changed during installation; retry to check its version');

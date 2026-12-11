@@ -123,6 +123,18 @@ for v in "${VERSIONS[@]}"; do
     echo "FAIL [patch-matrix]: $v ($src): apply failed" >&2
     rc=1; continue
   fi
+  if strict_hits="$(grep -rnF 'HttpOnly; SameSite=Strict' "$w/node_modules/@deepseek-ai" 2>/dev/null)"; then
+    printf '%s\n' "$strict_hits" >&2
+    echo "FAIL [patch-matrix]: $v ($src): unpatched 'HttpOnly; SameSite=Strict' remains (silent conditional skip?)" >&2
+    rc=1; continue
+  fi
+  remote_lib="$w/node_modules/@deepseek-ai/dsh-client-remote-connection/lib/index.js"
+  if [ -f "$remote_lib" ] \
+    && ! grep -qF 'dsh-termux-remote-samesite-lax' "$remote_lib" \
+    && ! grep -qF 'dsh-termux-remote-sign-cookie-samesite-lax' "$remote_lib"; then
+    echo "FAIL [patch-matrix]: $v ($src): dsh-client-remote-connection present but no SameSite=Lax patch applied" >&2
+    rc=1; continue
+  fi
   if ! out="$(dsh_apply_patch_set "$w" "$PATCHES_DIR" 2>&1)"; then
     printf '%s\n' "$out"
     echo "FAIL [patch-matrix]: $v ($src): idempotent re-apply failed" >&2

@@ -225,6 +225,11 @@ DSH_PATCH_SET=(
   # extracted shared file operations into dsh-util-file-operations.
   "dsh-fs-local-link-fallback.patch:dsh-fs-local/lib/index.js:platformLinkDenied:await linkFile(tempPath, absolutePath);"
   "dsh-util-file-operations-link-fallback.patch:dsh-util-file-operations/lib/index.js:dsh-termux-file-ops-link-fallback:await (hooks.linkFile ?? fs.link)(tempPath, path);"
+  # 0.3.0+ renamed dsh-environment -> dsh-exec-host and bundled fileOperation
+  # into dsh-exec-host/lib/daemon.js; dsh-exec-host-ssh also publishes the
+  # remote daemon via linkSync() (needed when SSHing to another Termux host).
+  "dsh-exec-host-daemon-link-fallback.patch:dsh-exec-host/lib/daemon.js:dsh-termux-exec-host-daemon-link-fallback:await (hooks.linkFile ?? fs.link)(tempPath, path);"
+  "dsh-exec-host-ssh-link-fallback.patch:dsh-exec-host-ssh/lib/index.js:dsh-termux-exec-host-ssh-link-fallback:try { fs.linkSync(temporary, daemonPath); }"
   "dsh-sandbox-local-landlock-tmpdir.patch:dsh-sandbox-local/lib/index.js:dsh-termux-landlock-tmpdir"
   # Browser-session cookie: Android intent navigation is cross-site, so a
   # SameSite=Strict cookie is withheld on the 303 redirect after token exchange.
@@ -237,6 +242,9 @@ DSH_PATCH_SET=(
   "dsh-client-connection-cross-site-navigate.patch:dsh-client-connection/lib/index.js:dsh-termux-cross-site-navigate:ctx.on(\"webserver/authorize\","
   "dsh-host-authentication-token-samesite-lax.patch:dsh-host-authentication-token/lib/index.js:dsh-termux-host-auth-samesite-lax:dsh-auth-"
   "dsh-client-remote-connection-samesite-lax.patch:dsh-client-remote-connection/lib/index.js:dsh-termux-remote-samesite-lax:createSessionCookie(request, secure)"
+  # 0.3.0+ extracted remote cookie signing into signCookie(payload, secure)
+  # and changed createSessionCookie to take a 3rd `device` arg.
+  "dsh-client-remote-connection-sign-cookie-samesite-lax.patch:dsh-client-remote-connection/lib/index.js:dsh-termux-remote-sign-cookie-samesite-lax:signCookie(payload, secure)"
   # Attachment store durability:
   # 1. Ancestor-durability walk fsyncs up to "/" (/data/data is EACCES for the
   #    app uid); treat unreadable ancestors as the durability boundary.
@@ -247,6 +255,10 @@ DSH_PATCH_SET=(
   # Persistent bash PTY backend (dsh-terminal-bash): Termux has no /bin/bash
   # ($PREFIX/bin/bash lives on PATH). Resolve "bash" via PATH instead.
   "dsh-terminal-bash-default-shell.patch:dsh-terminal-bash/lib/index.js:dsh-termux-default-bash-shell"
+  # Confined agent terminals (dsh-api-terminal-controller): Termux /tmp is not
+  # writable; place workspace-write HISTFILE in os.tmpdir() ($PREFIX/tmp), which
+  # dsh-sandbox-local-landlock-tmpdir.patch already grants rw.
+  "dsh-api-terminal-controller-history-tmpdir.patch:dsh-api-terminal-controller/lib/index.js:dsh-termux-terminal-history-tmpdir"
   # 0.2.3+ SQLite session persistence archive + route marker link() fallbacks.
   "dsh-session-persistence-sqlite-link-fallback.patch:dsh-session-persistence-sqlite/lib/index.js:dsh-termux-sqlite-link-fallback:publishNewFileWin32(staging, destination)"
   # 0.2.3+ LiveShare claim publication linkSync() fallback.

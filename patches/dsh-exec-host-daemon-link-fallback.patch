@@ -1,0 +1,21 @@
+diff --git a/dsh-exec-host/lib/daemon.js b/dsh-exec-host/lib/daemon.js
+index 7e6053c..8cd7bfd 100644
+--- a/dsh-exec-host/lib/daemon.js
++++ b/dsh-exec-host/lib/daemon.js
+@@ -8610,7 +8610,15 @@ async function fileOperation(request, env) {
+ 			if (options.createIfAbsent === true) try {
+ 				await (hooks.linkFile ?? fs.link)(tempPath, path);
+ 			} catch (error) {
+-				await guardedCreateFailure(error, path, display);
++				// dsh-termux-exec-host-daemon-link-fallback: Android SELinux forbids hardlink(2)
++				const errno = codeOf(error);
++				const platformLinkDenied = typeof errno === "string" && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP"].includes(errno);
++				if (platformLinkDenied) try {
++					await fs.rename(tempPath, path);
++				} catch (renameError) {
++					await guardedCreateFailure(renameError, path, display);
++				}
++				else await guardedCreateFailure(error, path, display);
+ 			}
+ 			else if (platform === "win32" && existingDestination && hooks.replaceFile !== void 0) try {
+ 				await hooks.replaceFile(path, tempPath);

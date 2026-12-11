@@ -126,6 +126,28 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     assert.equal(fs.readFileSync(dest, "utf8"), "hello-termux\n");
     console.log("OK [probe]: dsh-fs-local createIfAbsent falls back to rename on EACCES: link");
   }
+  const execHostDaemon = path.join(workDir, "node_modules/@deepseek-ai/dsh-exec-host/lib/daemon.js");
+  if (fs.existsSync(execHostDaemon)) {
+    const daemonSrc = fs.readFileSync(execHostDaemon, "utf8");
+    assert.match(daemonSrc, /dsh-termux-exec-host-daemon-link-fallback/, "missing exec-host daemon link-fallback marker");
+    execFileSync(process.execPath, ["--check", execHostDaemon], { stdio: "pipe" });
+    console.log("OK [probe]: dsh-exec-host/lib/daemon.js carries link-fallback marker and passes syntax check");
+  }
+  const execHostSsh = path.join(workDir, "node_modules/@deepseek-ai/dsh-exec-host-ssh/lib/index.js");
+  if (fs.existsSync(execHostSsh)) {
+    const sshSrc = fs.readFileSync(execHostSsh, "utf8");
+    assert.match(sshSrc, /dsh-termux-exec-host-ssh-link-fallback/, "missing exec-host-ssh link-fallback marker");
+    execFileSync(process.execPath, ["--check", execHostSsh], { stdio: "pipe" });
+    console.log("OK [probe]: dsh-exec-host-ssh/lib/index.js carries link-fallback marker and passes syntax check");
+  }
+  const remoteConnFile = path.join(workDir, "node_modules/@deepseek-ai/dsh-client-remote-connection/lib/index.js");
+  if (fs.existsSync(remoteConnFile)) {
+    const remoteSrc = fs.readFileSync(remoteConnFile, "utf8");
+    assert.ok(!remoteSrc.includes("HttpOnly; SameSite=Strict"), "unpatched HttpOnly; SameSite=Strict in dsh-client-remote-connection");
+    assert.match(remoteSrc, /dsh-termux-remote-(sign-cookie-)?samesite-lax/, "missing remote-connection SameSite=Lax marker");
+    execFileSync(process.execPath, ["--check", remoteConnFile], { stdio: "pipe" });
+    console.log("OK [probe]: dsh-client-remote-connection patched to SameSite=Lax (no HttpOnly; SameSite=Strict)");
+  }
 }
 
 // Probe 2: dsh-sandbox-local Landlock grants include os.tmpdir() and allow writing $TMPDIR
@@ -139,6 +161,26 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     const out = execFileSync(llBin, args, { encoding: "utf8" }).trim();
     assert.equal(out, "PASS");
     console.log("OK [probe]: landlock-run allows $TMPDIR with os.tmpdir() grant");
+
+    const termCtrlFile = path.join(workDir, "node_modules/@deepseek-ai/dsh-api-terminal-controller/lib/index.js");
+    if (fs.existsSync(termCtrlFile)) {
+      const termCtrlSrc = fs.readFileSync(termCtrlFile, "utf8");
+      assert.match(termCtrlSrc, /dsh-termux-terminal-history-tmpdir/, "missing terminal-controller history tmpdir marker");
+      assert.ok(!termCtrlSrc.includes("`/tmp/dsh-agent-history-"), "hardcoded /tmp/dsh-agent-history- still present");
+      execFileSync(process.execPath, ["--check", termCtrlFile], { stdio: "pipe" });
+      const histPath = path.join(os.tmpdir(), `dsh-agent-history-probe-${process.pid}`);
+      const histArgs = ["--ro", "/", ...rw.flatMap((r) => ["--rw", r]), "--", "bash", "-c", "history -s probe_ok && history -a"];
+      const histRes = execFileSync(llBin, histArgs, {
+        encoding: "utf8",
+        env: { ...process.env, HISTFILE: histPath },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      assert.equal(histRes.trim(), "");
+      assert.ok(fs.readFileSync(histPath, "utf8").includes("probe_ok"), "HISTFILE did not record command under Landlock");
+      execFileSync("rm", ["-f", "--", histPath], { cwd: "/" });
+      assert.equal(fs.existsSync(histPath), false, "removeHistory rm from cwd='/' did not delete HISTFILE");
+      console.log("OK [probe]: dsh-api-terminal-controller uses os.tmpdir() HISTFILE (writable under Landlock and cleaned from cwd='/')");
+    }
   } else {
     console.log("SKIP [probe]: landlock-run binary not present on this platform");
   }

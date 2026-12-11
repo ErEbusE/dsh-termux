@@ -1,0 +1,15 @@
+diff --git a/dsh-client-remote-connection/lib/index.js b/dsh-client-remote-connection/lib/index.js
+index 7bcff9f..764fcdf 100644
+--- a/dsh-client-remote-connection/lib/index.js
++++ b/dsh-client-remote-connection/lib/index.js
+@@ -458,7 +458,9 @@ var RemoteBrowserAuth = class RemoteBrowserAuth {
+ 		const body = encodeBase64Url(Buffer.from(JSON.stringify(payload)));
+ 		const signed = `v${payload.version}.${body}`;
+ 		const value = `${signed}.${encodeBase64Url(createHmac("sha256", this.secret).update(signed).digest())}`;
+-		const cookie = `${cookieName(payload.authority)}=${value}; Max-Age=${String(this.lifetimeMs / 1e3)}; Path=/; Expires=${new Date(payload.expiresAt).toUTCString()}; HttpOnly; SameSite=Strict`;
++		// dsh-termux-remote-sign-cookie-samesite-lax: Android intent navigation is cross-site;
++		// SameSite=Lax lets top-level GET redirects carry the session cookie.
++		const cookie = `${cookieName(payload.authority)}=${value}; Max-Age=${String(this.lifetimeMs / 1e3)}; Path=/; Expires=${new Date(payload.expiresAt).toUTCString()}; HttpOnly; SameSite=Lax`;
+ 		return secure ? `${cookie}; Secure` : cookie;
+ 	}
+ 	/**

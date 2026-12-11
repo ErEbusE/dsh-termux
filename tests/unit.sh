@@ -185,3 +185,40 @@ if grep -q '\*-runtime\.tar\.gz' "$REPO/packaging/install.sh"; then
   fail "install.sh still auto-scans for *-runtime.tar.gz in PWD"
 fi
 echo "OK: packaging/install.sh CLI contract (no silent PWD tarball hijack)"
+
+# --- 8. Read-only 0.3.0+ agent-loop config.agents migration warning ---------
+MIG_HOME="$TMP/mig-dsh-home"
+mkdir -p "$MIG_HOME/profiles/web"
+MIG_FILE="$MIG_HOME/profiles/web/cordis.patch.yml"
+cat > "$MIG_FILE" <<'YAML'
+- id: other-plugin
+  name: "@deepseek-ai/dsh-other"
+  config:
+    agents: []
+- id: agent-loop
+  name: "@deepseek-ai/dsh-agent-loop"
+  config:
+    agents: []
+    maxParallelToolCalls: 50
+YAML
+before_cksum="$(cksum < "$MIG_FILE")"
+out_old="$(dsh_warn_removed_agent_loop_agents "0.2.3-alpha.4" "$MIG_HOME")"
+[ -z "$out_old" ] || fail "unexpected migration warning for 0.2.3-alpha.4: $out_old"
+out_new="$(dsh_warn_removed_agent_loop_agents "0.3.0-alpha.1" "$MIG_HOME")"
+grep -qF "$MIG_FILE" <<< "$out_new" || fail "expected migration warning naming $MIG_FILE, got: $out_new"
+after_cksum="$(cksum < "$MIG_FILE")"
+[ "$before_cksum" = "$after_cksum" ] || fail "dsh_warn_removed_agent_loop_agents modified $MIG_FILE!"
+
+cat > "$MIG_FILE" <<'YAML'
+- id: other-plugin
+  name: "@deepseek-ai/dsh-other"
+  config:
+    agents: []
+- id: agent-loop
+  name: "@deepseek-ai/dsh-agent-loop"
+  config:
+    maxParallelToolCalls: 50
+YAML
+out_clean="$(dsh_warn_removed_agent_loop_agents "0.3.0-alpha.1" "$MIG_HOME")"
+[ -z "$out_clean" ] || fail "false-positive migration warning after removing agent-loop agents: $out_clean"
+echo "OK: dsh_warn_removed_agent_loop_agents (0.3.0+ read-only detector, zero false positives)"

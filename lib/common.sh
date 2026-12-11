@@ -562,3 +562,48 @@ dsh_resolve_target_version() {
   [ -n "$v" ] || return 1
   printf '%s' "$v"
 }
+
+# --- Post-update migration hints (read-only, never mutates $DSH_HOME) --------
+
+# dsh_warn_removed_agent_loop_agents <target-version> [dsh-home]
+# Upstream dsh 0.3.0-alpha.1 removed @deepseek-ai/dsh-agent-loop's config.agents
+# field and rejects profiles that still declare `agents:` (even `agents: []`,
+# which older Settings UI saves persisted alongside maxParallelToolCalls).
+# Inspects user profile configs read-only and prints a migration warning when
+# updating to >= 0.3.0-alpha.1. Always returns 0.
+dsh_warn_removed_agent_loop_agents() {
+  local ver="${1:-}" dsh_home="${2:-${DSH_HOME:-$HOME/.dsh}}"
+  local rc=0 f
+  local -a hits=()
+  dsh_version_cmp "$ver" "0.3.0-alpha.1" || rc=$?
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || return 0
+  [ -d "$dsh_home" ] || return 0
+
+  for f in \
+    "$dsh_home/cordis.patch.yml" \
+    "$dsh_home"/profiles/*/cordis.patch.yml \
+    "$dsh_home"/profiles/*/cordis.yml; do
+    [ -f "$f" ] || continue
+    if awk '
+      /^- / { in_loop = 0 }
+      /^-?[[:space:]]*id:[[:space:]]*["'\'']?agent-loop["'\'']?([[:space:]]*(#.*)?)?$/ { in_loop = 1 }
+      /^-?[[:space:]]*name:[[:space:]]*["'\'']?@deepseek-ai\/dsh-agent-loop["'\'']?([[:space:]]*(#.*)?)?$/ { in_loop = 1 }
+      in_loop && /^[[:space:]]+agents:[[:space:]]*($|[^[:space:]])/ { found = 1; exit 0 }
+      END { exit(found ? 0 : 1) }
+    ' "$f"; then
+      hits+=("$f")
+    fi
+  done
+
+  [ "${#hits[@]}" -gt 0 ] || return 0
+  echo
+  echo "WARNING: dsh ${ver} removed @deepseek-ai/dsh-agent-loop's config.agents field"
+  echo "         (including empty 'agents: []' written by older Settings UI saves)."
+  echo "         Startup will fail with '$.agents expected nullable' until removed."
+  echo "         Detected 'agents:' under agent-loop in (not modified automatically):"
+  for f in "${hits[@]}"; do
+    echo "           - $f"
+  done
+  echo "         Fix: remove the 'agents:' line/block under agent-loop (keep maxParallelToolCalls)."
+  return 0
+}
