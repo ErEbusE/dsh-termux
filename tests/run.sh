@@ -11,7 +11,7 @@
 #
 # Environment:
 #   PATCH_MATRIX_VERSIONS   space-separated dsh versions for `matrix`
-#                           (default: npm latest + alpha dist-tags)
+#                           (default: npm latest + next + alpha dist-tags)
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

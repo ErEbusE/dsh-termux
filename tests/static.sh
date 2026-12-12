@@ -98,7 +98,8 @@ for sig in 'configure_glibc_node()' 'write_dsh_wrapper()' 'write_dsh_opener()' \
 done
 grep -qF -- '--set-interpreter' lib/common.sh \
   || { echo "FAIL: lib/common.sh does not set the ELF interpreter" >&2; exit 1; }
-if grep -v '^[[:space:]]*#' lib/common.sh | grep -qF -- '--set-rpath'; then
+non_comment_common="$(grep -v '^[[:space:]]*#' lib/common.sh || true)"
+if grep -qF -- '--set-rpath' <<< "$non_comment_common"; then
   echo "FAIL: lib/common.sh uses --set-rpath (segfaults Node with --set-interpreter)" >&2
   exit 1
 fi

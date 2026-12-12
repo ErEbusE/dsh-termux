@@ -45,7 +45,7 @@ if [ "$phase" = stage ]; then
   cp lib/common.sh lib/patches.sh "$RT/lib/"
   cp scripts/update.sh "$RT/scripts/"
   rm -rf "$RT/patches"
-  cp -r patches "$RT/patches"
+  cp -R patches "$RT/patches"
   cp VERSION "$RT/VERSION"
 
   # Android SELinux denies link(2) at extract time: drop stray native build

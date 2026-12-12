@@ -4,7 +4,7 @@
 # full npm install, no touching any live runtime).
 #
 # Usage:
-#   bash tests/patch-matrix.sh                        # npm latest + alpha dist-tags
+#   bash tests/patch-matrix.sh                        # npm latest + next + alpha dist-tags
 #   PATCH_MATRIX_VERSIONS="0.2.2-rc.5" bash ...       # explicit space-separated versions
 #   PATCH_MATRIX_PATCHES=<dir> bash ...               # alternate patches/ directory
 set -euo pipefail
@@ -75,7 +75,7 @@ else
 try: print(" ".join(f"{k}={v}" for k,v in json.load(sys.stdin).get("dist-tags",{}).items()))
 except Exception: pass' 2>/dev/null)"
   [ -n "$DIST_TAGS" ] || fail "cannot query @deepseek-ai/dsh dist-tags from npm registry"
-  for t in latest alpha; do
+  for t in latest next alpha; do
     v="$(sed -n "s/.*$t=\([^ ]*\).*/\1/p" <<< "$DIST_TAGS")"
     [ -n "$v" ] && WANT+=("npm-$t:$v")
   done

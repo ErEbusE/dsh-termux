@@ -163,7 +163,7 @@ stage_patch_set() {
   mkdir -p "$dest"
   if [ -n "$FROM_PATH" ]; then
     if [ -d "$FROM_PATH" ]; then
-      cp -r "$FROM_PATH/lib" "$FROM_PATH/scripts" "$FROM_PATH/patches" "$dest/" 2>/dev/null || true
+      cp -R "$FROM_PATH/lib" "$FROM_PATH/scripts" "$FROM_PATH/patches" "$dest/" 2>/dev/null || true
       cp "$FROM_PATH/VERSION" "$dest/" 2>/dev/null || true
     elif [ -f "$FROM_PATH" ]; then
       tar -xzf "$FROM_PATH" -C "$dest" lib scripts patches VERSION 2>/dev/null || {
@@ -195,7 +195,7 @@ install_machinery_from_stage() {
   cp "$stage/lib/common.sh" "$stage/lib/patches.sh" "$RUNTIME_DIR/lib/"
   cp "$stage/scripts/update.sh" "$RUNTIME_DIR/scripts/"
   rm -rf "$RUNTIME_DIR/patches"
-  cp -r "$stage/patches" "$RUNTIME_DIR/patches"
+  cp -R "$stage/patches" "$RUNTIME_DIR/patches"
   cp "$stage/VERSION" "$RUNTIME_DIR/VERSION"
 }
 

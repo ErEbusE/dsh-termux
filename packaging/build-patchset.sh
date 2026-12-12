@@ -97,7 +97,7 @@ trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/lib" "$stage/scripts"
 cp "$ROOT/lib/common.sh" "$ROOT/lib/patches.sh" "$stage/lib/"
 cp "$ROOT/scripts/update.sh" "$stage/scripts/"
-cp -r "$ROOT/patches" "$stage/patches"
+cp -R "$ROOT/patches" "$stage/patches"
 cp "$ROOT/VERSION" "$stage/VERSION"
 tar -czf "$OUT" -C "$stage" lib scripts patches VERSION
 

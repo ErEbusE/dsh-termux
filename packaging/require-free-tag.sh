@@ -18,7 +18,8 @@ if ! [[ "$tag" =~ ^[A-Za-z0-9._-]+$ ]]; then
   exit 1
 fi
 
-if git ls-remote --tags origin "refs/tags/${tag}" 2>/dev/null | grep -q .; then
+existing="$(git ls-remote --tags origin "refs/tags/${tag}" 2>/dev/null || true)"
+if [ -n "$existing" ]; then
   echo "::error::Tag $tag already exists. Bump VERSION (or pick another tag) instead of reusing it." >&2
   exit 1
 fi
