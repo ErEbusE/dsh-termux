@@ -52,6 +52,7 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 | `verify.yml` | 每次 PR / push 到 `main` | 调用 `tests/run.sh` 执行 `static`、`unit`、`matrix`、`docs`（< 1 分钟） |
 | `patch-check.yml` | `patches/`、`lib/patches.sh`、`NODE_VERSION`、`VERSION` 变更或手动触发 | 完整 `npm install` + 打补丁 + 启动冒烟 |
 | `candidate-artifact.yml` | 打包/脚本/补丁变更 PR 或手动触发 | 构建候选产物并上传 Artifact（不发布） |
+| `update-release-assets.yml` | 手动触发（`workflow_dispatch`） | 将已验证的 `candidate-artifact` 产物在 GitHub 机房内原地覆盖到已有 Release（不新建发版、不改 Tag） |
 | `release.yml` | push 到 `release` 分支或手动触发 | 构建并发布正式 Release（Tag 为 `v<VERSION>`） |
 | `pre-release.yml` | 手动触发（PR 变更时仅 dry-run） | 从上游源码构建预发布版（Tag 为 `v<VERSION>-pre.<sha7>`，不影响 `releases/latest`） |
 
