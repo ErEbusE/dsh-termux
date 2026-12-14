@@ -567,16 +567,22 @@ dsh_resolve_target_version() {
 
 # dsh_warn_removed_agent_loop_agents <target-version> [dsh-home]
 # Upstream dsh 0.3.0-alpha.1 removed @deepseek-ai/dsh-agent-loop's config.agents
-# field and rejects profiles that still declare `agents:` (even `agents: []`,
+# field and rejected profiles that still declared `agents:` (even `agents: []`,
 # which older Settings UI saves persisted alongside maxParallelToolCalls).
-# Inspects user profile configs read-only and prints a migration warning when
-# updating to >= 0.3.0-alpha.1. Always returns 0.
+# Upstream dsh 0.3.0-rc.2 (#10488) restored startup compatibility: falsy values
+# and empty arrays are silently ignored, and non-empty values log a deprecation
+# warning without failing startup. Therefore only warn when updating into
+# [0.3.0-alpha.1, 0.3.0-rc.2). Inspects user profile configs read-only; always
+# returns 0.
 dsh_warn_removed_agent_loop_agents() {
   local ver="${1:-}" dsh_home="${2:-${DSH_HOME:-$HOME/.dsh}}"
   local rc=0 f
   local -a hits=()
   dsh_version_cmp "$ver" "0.3.0-alpha.1" || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || return 0
+  rc=0
+  dsh_version_cmp "$ver" "0.3.0-rc.2" || rc=$?
+  [ "$rc" -eq 2 ] || return 0
   [ -d "$dsh_home" ] || return 0
 
   for f in \

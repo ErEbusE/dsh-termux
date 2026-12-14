@@ -7,11 +7,10 @@
 
 ### 主要变更
 
-- 本次 Release 内置 `@deepseek-ai/dsh` `0.3.0-rc.1`（`next` 通道），现有 19 项 Android 补丁全量兼容 `0.2.2-rc.5`（`latest`）至 `0.3.0-rc.1`（`next`），无需新增或改动补丁。
-- 扩展 `tests/patch-matrix.sh` 同时覆盖 `latest`、`next` 与 `alpha` 三个 npm dist-tag（自动去重），确保发布至 `next` 通道的 RC 版本在本地测试与 CI `verify.yml` 中均被持续校验。
-- 修复 ShellCheck `0.12.0` 新增告警（`SC2336` 将 `cp -r` 统一为 POSIX `cp -R`；`SC2337` 消除 `pipefail` 下管道 `grep -q` 竞态），保持 `tests/run.sh all --require-shellcheck` 在 Termux 本机与 CI 均全绿。
+- 本次 Release 内置 `@deepseek-ai/dsh` `0.3.0-rc.2`（当前 npm `latest` 与 `next` 通道均已指向此版本）；经 `tests/patch-matrix.sh` 与上游源码全量审计，现有 19 项 Android 补丁全量兼容 `0.3.0-rc.2`，无需新增或改动补丁。
+- 收窄 `lib/common.sh` 中 `dsh_warn_removed_agent_loop_agents` 的触发区间至 `[0.3.0-alpha.1, 0.3.0-rc.2)`：由于上游 `0.3.0-rc.2`（`#10488`）已恢复兼容旧版 `agent-loop.agents` 配置（空数组/假值静默忽略，非空仅记弃用日志、不再阻断启动），通过 `dsh update` 升级至 `0.3.0-rc.2+` 时不再输出过时的启动失败告警。
 
 ### 升级注意
 
-- **`0.3.0-alpha.1` → `0.3.0-rc.1`**：上游移除了实验性 bundle `@deepseek-ai/dsh-client-ui-rewind`。未安装该插件的用户不受影响；若曾在 `0.3.0-alpha.1` 通过 `dsh plugin --profile <name> add @deepseek-ai/dsh-client-ui-rewind` 启用过它，升级后请执行 `dsh plugin --profile <name> remove @deepseek-ai/dsh-client-ui-rewind`，并清理 `cordis.patch.yml` 中的 `id: rewind` / `@deepseek-ai/dsh-client-ui-rewind` 条目及 `compatibility.json` 中对应项（已生成的 `origin: 'rewind'` 历史会话仍可正常读取）。
-- **`0.2.x` → `0.3.0-rc.1`**：上游 `0.3.0` 起移除了 `@deepseek-ai/dsh-agent-loop` 的 `config.agents` 字段（旧版设置页保存 `maxParallelToolCalls` 时会一并写入 `agents: []`）。若升级后启动报错 `$.agents expected nullable`，请手动删除 `~/.dsh/profiles/*/cordis.patch.yml` 中 `agent-loop` 下的 `agents:` 行（保留 `maxParallelToolCalls` 即可）；`dsh update` 更新后亦会自动进行只读检测提醒。
+- **`0.2.x` → `0.3.0-rc.2`**：上游 `0.3.0-rc.2` 已原生兼容旧版 `cordis.patch.yml` 中残留的 `agent-loop.agents`（含旧设置页写入的 `agents: []`），无需手工编辑配置即可平滑升级启动。
+- **`0.3.0-alpha.1` → `0.3.0-rc.2`**：上游自 `0.3.0-rc.1` 起移除了实验性 bundle `@deepseek-ai/dsh-client-ui-rewind`。未安装该插件的用户不受影响；若曾在 `0.3.0-alpha.1` 通过 `dsh plugin --profile <name> add @deepseek-ai/dsh-client-ui-rewind` 启用过它，升级后请执行 `dsh plugin --profile <name> remove @deepseek-ai/dsh-client-ui-rewind`，并清理 `cordis.patch.yml` 中的 `id: rewind` / `@deepseek-ai/dsh-client-ui-rewind` 条目及 `compatibility.json` 中对应项（已生成的 `origin: 'rewind'` 历史会话仍可正常读取）。

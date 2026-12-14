@@ -193,7 +193,7 @@ if grep -q '\*-runtime\.tar\.gz' "$REPO/packaging/install.sh"; then
 fi
 echo "OK: packaging/install.sh CLI contract (no silent PWD tarball hijack)"
 
-# --- 8. Read-only 0.3.0+ agent-loop config.agents migration warning ---------
+# --- 8. Read-only [0.3.0-alpha.1, 0.3.0-rc.2) agent-loop agents warning ------
 MIG_HOME="$TMP/mig-dsh-home"
 mkdir -p "$MIG_HOME/profiles/web"
 MIG_FILE="$MIG_HOME/profiles/web/cordis.patch.yml"
@@ -211,8 +211,14 @@ YAML
 before_cksum="$(cksum < "$MIG_FILE")"
 out_old="$(dsh_warn_removed_agent_loop_agents "0.2.3-alpha.4" "$MIG_HOME")"
 [ -z "$out_old" ] || fail "unexpected migration warning for 0.2.3-alpha.4: $out_old"
-out_new="$(dsh_warn_removed_agent_loop_agents "0.3.0-alpha.1" "$MIG_HOME")"
-grep -qF "$MIG_FILE" <<< "$out_new" || fail "expected migration warning naming $MIG_FILE, got: $out_new"
+out_alpha="$(dsh_warn_removed_agent_loop_agents "0.3.0-alpha.1" "$MIG_HOME")"
+grep -qF "$MIG_FILE" <<< "$out_alpha" || fail "expected migration warning for 0.3.0-alpha.1 naming $MIG_FILE, got: $out_alpha"
+out_rc1="$(dsh_warn_removed_agent_loop_agents "0.3.0-rc.1" "$MIG_HOME")"
+grep -qF "$MIG_FILE" <<< "$out_rc1" || fail "expected migration warning for 0.3.0-rc.1 naming $MIG_FILE, got: $out_rc1"
+out_rc2="$(dsh_warn_removed_agent_loop_agents "0.3.0-rc.2" "$MIG_HOME")"
+[ -z "$out_rc2" ] || fail "unexpected migration warning for 0.3.0-rc.2 (upstream #10488 accepts legacy agents): $out_rc2"
+out_rel="$(dsh_warn_removed_agent_loop_agents "0.3.0" "$MIG_HOME")"
+[ -z "$out_rel" ] || fail "unexpected migration warning for 0.3.0: $out_rel"
 after_cksum="$(cksum < "$MIG_FILE")"
 [ "$before_cksum" = "$after_cksum" ] || fail "dsh_warn_removed_agent_loop_agents modified $MIG_FILE!"
 
@@ -228,4 +234,4 @@ cat > "$MIG_FILE" <<'YAML'
 YAML
 out_clean="$(dsh_warn_removed_agent_loop_agents "0.3.0-alpha.1" "$MIG_HOME")"
 [ -z "$out_clean" ] || fail "false-positive migration warning after removing agent-loop agents: $out_clean"
-echo "OK: dsh_warn_removed_agent_loop_agents (0.3.0+ read-only detector, zero false positives)"
+echo "OK: dsh_warn_removed_agent_loop_agents ([0.3.0-alpha.1, 0.3.0-rc.2) read-only detector, zero false positives)"
