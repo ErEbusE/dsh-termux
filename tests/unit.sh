@@ -358,13 +358,21 @@ if [ "\${1:-}" = "--print-interpreter" ]; then
 fi
 exit 0
 MOCKPE
-chmod +x "$M_TOOLS/grun" "$M_TOOLS/patchelf"
+cat > "$M_TOOLS/uname" <<'MOCKUNAME'
+#!/bin/sh
+if [ "${1:-}" = "-m" ]; then
+  echo "aarch64"
+else
+  echo "Linux"
+fi
+MOCKUNAME
+chmod +x "$M_TOOLS/grun" "$M_TOOLS/patchelf" "$M_TOOLS/uname"
 
 M_TAR="$TMP/mock-runtime.tar.gz"
 tar -czf "$M_TAR" -C "$M_STAGE" lib node app scripts VERSION
 
 # Pipe mode (< /dev/null, WITHOUT -y) + BIN_DIR already on PATH
-PATH="$M_TOOLS:$M_BIN:$PATH" HOME="$M_HOME" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
+PATH="$M_TOOLS:$M_BIN:$PATH" HOME="$M_HOME" TMPDIR="$TMP" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
   bash "$REPO/packaging/install.sh" -p "$M_TAR" --prefix "$M_PREFIX" --bin "$M_BIN" < /dev/null >/dev/null
 [ -x "$M_PREFIX/bin/dsh" ] || fail "mock install did not create wrapper"
 [ -L "$M_BIN/dsh" ] || fail "mock install did not create symlink"
@@ -374,13 +382,13 @@ grep -qF '# dsh-termux' "$M_HOME/.bashrc" || fail "mock install .bashrc missing 
 grep -qF 'case ":$PATH:" in' "$M_HOME/.bashrc" || fail "mock install .bashrc missing conditional PATH guard"
 
 # Re-run over existing install is idempotent (exactly one # dsh-termux block)
-PATH="$M_TOOLS:$M_BIN:$PATH" HOME="$M_HOME" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
+PATH="$M_TOOLS:$M_BIN:$PATH" HOME="$M_HOME" TMPDIR="$TMP" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
   bash "$REPO/packaging/install.sh" -p "$M_TAR" --prefix "$M_PREFIX" --bin "$M_BIN" < /dev/null >/dev/null
 tag_count="$(grep -cF '# dsh-termux' "$M_HOME/.bashrc")"
 [ "$tag_count" = "1" ] || fail "re-running install.sh duplicated # dsh-termux (count=$tag_count)"
 
 # --no-modify-path skips RC modification completely
-PATH="$M_TOOLS:$PATH" HOME="$M_HOME2" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
+PATH="$M_TOOLS:$PATH" HOME="$M_HOME2" TMPDIR="$TMP" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
   bash "$REPO/packaging/install.sh" -p "$M_TAR" --prefix "$TMP/mock-prefix2" --bin "$M_HOME2/.local/bin" --no-modify-path < /dev/null >/dev/null
 [ ! -e "$M_HOME2/.bashrc" ] || fail "--no-modify-path unexpectedly created .bashrc"
 echo "OK: packaging/install.sh offline mock E2E (pipe mode, conditional PATH, idempotent, --no-modify-path)"
@@ -450,7 +458,7 @@ chmod +x "$U_TOOLS/curl"
 cp "$M_TOOLS/patchelf" "$U_TOOLS/patchelf"
 
 # 11a. update.sh check (read-only status panel)
-u_check_out="$(PATH="$U_TOOLS:$PATH" GLIBC_PREFIX="$M_GLIBC" \
+u_check_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
   bash "$U_RT/scripts/update.sh" check)"
 grep -qF 'v9.9.9-test' <<< "$u_check_out" || fail "update.sh check missing v9.9.9-test: $u_check_out"
@@ -459,14 +467,14 @@ grep -qF '0.3.0-test' <<< "$u_check_out" || fail "update.sh check missing 0.3.0-
 grep -qF '(installed)' <<< "$u_check_out" || fail "update.sh check missing (installed) badge: $u_check_out"
 
 # 11b. update.sh patches --from (unchanged -> already current)
-u_same_out="$(PATH="$U_TOOLS:$PATH" GLIBC_PREFIX="$M_GLIBC" \
+u_same_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
   bash "$U_RT/scripts/update.sh" patches --from "$U_FROM")"
 grep -qF 'already current' <<< "$u_same_out" || fail "update.sh patches should report already current: $u_same_out"
 
 # 11c. update.sh patches --from (bumped VERSION -> applies patch & verifies marker)
 printf '9.9.10-test\n' > "$U_FROM/VERSION"
-u_bump_out="$(PATH="$U_TOOLS:$PATH" GLIBC_PREFIX="$M_GLIBC" \
+u_bump_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
   bash "$U_RT/scripts/update.sh" patches --from "$U_FROM")"
 grep -qF 'applied 1, skipped 0 (1 markers verified)' <<< "$u_bump_out" \
@@ -477,7 +485,7 @@ grep -qF 'dsh-mock-marker' "$U_RT/app/node_modules/@deepseek-ai/dsh-mock/lib/ind
 
 # 11d. update.sh -v 0.1.0 -y (refused by support floor guard)
 u_floor_rc=0
-u_floor_err="$(PATH="$U_TOOLS:$PATH" GLIBC_PREFIX="$M_GLIBC" \
+u_floor_err="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
   bash "$U_RT/scripts/update.sh" -v 0.1.0 -y 2>&1 >/dev/null)" || u_floor_rc=$?
 [ "$u_floor_rc" -ne 0 ] || fail "update.sh -v 0.1.0 -y unexpectedly succeeded"
@@ -487,7 +495,7 @@ grep -qF "$DSH_NPM_SUPPORT_FLOOR" <<< "$u_floor_err" \
 # 11e. DSH_SKIP_LAUNCHER_REWRITE=1 preserves production bin/dsh untouched
 rm -f "$U_BIN/dsh"
 printf 'keep-prod-dsh-sentinel\n' > "$U_BIN/dsh"
-u_keep_out="$(PATH="$U_TOOLS:$PATH" GLIBC_PREFIX="$M_GLIBC" \
+u_keep_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
   DSH_SKIP_LAUNCHER_REWRITE=1 DSH_CMD_NAME="dsh-staging" \
   bash "$U_RT/scripts/update.sh" patches --from "$U_FROM" --force)"
