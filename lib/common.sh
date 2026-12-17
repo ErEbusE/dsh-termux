@@ -10,23 +10,38 @@ ask_yes_no() {
   local prompt="$1"
   local default="${2:-yes}"   # yes | no
   if [ "${DSH_ASSUME_YES:-0}" = "1" ]; then
-    echo "   [auto-yes] ${prompt}"
+    if [ "${DSH_UI_STYLE:-0}" = "1" ]; then
+      printf '  %s·%s  %s%-11s%s %s%s%s\n' \
+        "${DS_BLUE_300:-}" "${NC:-}" "${DS_MUTED:-}" "Auto-yes" "${NC:-}" \
+        "${DS_MUTED:-}" "$prompt" "${NC:-}"
+    else
+      echo "   [auto-yes] ${prompt}"
+    fi
     [ "$default" = "yes" ]
     return $?
   fi
-  local ans
+  local ans hint="Y/n"
+  [ "$default" = "yes" ] || hint="y/N"
   while :; do
-    if [ "$default" = "yes" ]; then
-      printf '%s [Y/n]: ' "$prompt"
+    if [ "${DSH_UI_STYLE:-0}" = "1" ]; then
+      printf '  %s?%s  %s%s%s %s[%s]:%s ' \
+        "${DS_BLUE_450:-}" "${NC:-}" "${DS_TEXT:-}" "$prompt" "${NC:-}" \
+        "${DS_MUTED:-}" "$hint" "${NC:-}"
     else
-      printf '%s [y/N]: ' "$prompt"
+      printf '%s [%s]: ' "$prompt" "$hint"
     fi
     read -r ans
     case "${ans,,}" in
       "" ) [ "$default" = "yes" ]; return $? ;;
       y|yes ) return 0 ;;
       n|no ) return 1 ;;
-      * ) echo "   Please answer y or n." ;;
+      * )
+        if [ "${DSH_UI_STYLE:-0}" = "1" ]; then
+          printf '     %s!%s  %sPlease answer y or n.%s\n' \
+            "${DS_AMBER:-}" "${NC:-}" "${DS_AMBER:-}" "${NC:-}" >&2
+        else
+          echo "   Please answer y or n."
+        fi ;;
     esac
   done
 }

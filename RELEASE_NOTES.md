@@ -7,13 +7,13 @@
 
 ### 主要变更
 
-- **内置 `@deepseek-ai/dsh` `0.3.0-rc.4`**：上游 `0.3.0-rc.3` → `0.3.0-rc.4` 仅包含 bash 工具 `description` 参数可选化与前端工具卡片展示修复；经 `tests/patch-matrix.sh`、真机探针与源码全量审计，现有 19 项 Android 补丁与运行时包装器全量兼容，无需新增或改动补丁。
-- **安装器与更新器视觉及交互升级**：
-  - `packaging/install.sh` 与 `scripts/update.sh` 升级为 DeepSeek Harness × OpenCode CLI 风格，支持 TrueColor / 256 色 / 16 色 / `NO_COLOR` 自适应配色与 Termux 竖屏窄屏排版。
-  - 安装器新增 DeepSeek 蓝渐变实时下载进度条、解包前 tarball 完整性校验、管道模式自动确认（`curl -fsSL ... | bash` 开箱即用，保留 `-y` 兼容）与 `--no-modify-path` 参数。
-  - 更新器新增 TTY 动态旋转指示器与耗时统计，成功时输出精简摘要、失败时完整回显错误日志，`dsh update check` 与交互选版菜单清晰标注版本状态。
-- **多 Shell 运行期条件 `PATH` 保护**：`packaging/install.sh` 与 `scripts/wire-launcher.sh` 共用 `lib/common.sh` 中的 `dsh_ensure_path_in_rc`，自动识别 `bash` / `zsh` / `fish` / `sh`，写入带 `# dsh-termux` 标记的运行期条件判断块（POSIX `case` / Fish `contains`），避免重复 `source` 或嵌套 Shell 产生重复 `PATH`。
-- **隔离测试环境增强**：`dsh-staging` 新增 `dsh-staging update` 快捷更新路由，通过 `DSH_SKIP_LAUNCHER_REWRITE=1` 确保绝不覆写生产 `~/.local/bin/dsh`。
+- **帮助文档视觉化与窄屏适配**：`dsh update help` / `-h` 与 `install.sh -h` 在交互终端（TTY）下统一渲染 DeepSeek Harness 风格页眉、分节标题（`▸`）及语法高亮，`< 68` 列手机竖屏自动折行；管道或 `NO_COLOR` 下仍保持纯文本（`update.sh` 严格复用 `# help-begin`..`# help-end` 单一文案源）。
+- **错误输出、左轨日志与交互提示统一**：
+  - 统一 `ui_err <Label> <Message>` 11 字符标签对齐、`│` 左轨日志回显（剥离底层 `!! ` 前缀并高亮关键错误行）与 `╰` 修复提示。
+  - `dsh update` 的版本下限拒绝与旧配置迁移提醒统一接入红/琥珀色左轨块；`npm install` 遇 `EIDLETIMEOUT` / `ETIMEDOUT` / `ECONNRESET` 自动提示 `npm_config_maxsockets=6` 重试方案；修复 `update.sh` 未知参数误返回退出码 `0` 的问题（改为返回 `1`）。
+  - `lib/common.sh` 的 `ask_yes_no` 新增可选 `DSH_UI_STYLE=1` 模式，安装器与更新器中的交互 `?` 提示与 `Auto-yes` 行与主界面完全对齐。
+- **CI 稳定性修复**：补齐 `tests/unit.sh` 在 `x86_64` CI 运行器上的 `uname -m` mock stub，并补充 TrueColor PTY 帮助与错误路径回归测试。
+- 内置 `@deepseek-ai/dsh` 维持 `0.3.0-rc.4`。
 
 ### 升级注意
 

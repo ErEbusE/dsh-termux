@@ -503,4 +503,92 @@ grep -qF 'preserved (dsh-staging)' <<< "$u_keep_out" \
   || fail "DSH_SKIP_LAUNCHER_REWRITE=1 missing preserved notice: $u_keep_out"
 grep -qF 'keep-prod-dsh-sentinel' "$U_BIN/dsh" \
   || fail "DSH_SKIP_LAUNCHER_REWRITE=1 overwrote $U_BIN/dsh!"
-echo "OK: scripts/update.sh offline mock E2E (check, patches --from, floor guard, staging isolation)"
+
+# 11f. TTY styled help output for update.sh (-h / help) and install.sh (-h)
+python3 - "$REPO/scripts/update.sh" "$REPO/packaging/install.sh" <<'PY' || fail "TTY styled help check failed"
+import os, pty, re, subprocess, sys
+
+upd, inst = sys.argv[1], sys.argv[2]
+ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+def run_tty(cmd):
+    m, s = pty.openpty()
+    env = os.environ.copy()
+    env.update({"TERM": "xterm-256color", "COLORTERM": "truecolor", "COLUMNS": "80"})
+    env.pop("NO_COLOR", None)
+    p = subprocess.Popen(cmd, stdin=s, stdout=s, stderr=s, env=env)
+    os.close(s)
+    buf = []
+    while True:
+        try:
+            d = os.read(m, 4096)
+            if not d:
+                break
+            buf.append(d)
+        except OSError:
+            break
+    os.close(m)
+    rc = p.wait()
+    raw = b"".join(buf).decode("utf-8", errors="replace")
+    return rc, raw, ansi_re.sub("", raw)
+
+for arg in ("-h", "help"):
+    rc, raw, plain = run_tty(["bash", upd, arg])
+    assert rc == 0, f"update.sh {arg} rc={rc}"
+    assert "\x1b[38;2;" in raw, f"update.sh {arg} missing TrueColor ANSI"
+    assert "Updater Help" in plain, f"update.sh {arg} missing Updater Help header"
+    assert "\n# " not in plain, f"update.sh {arg} leaked raw comment prefix"
+    for tok in ("patches", "check", "--tag", "--version", "--from", "--force"):
+        assert tok in plain, f"update.sh {arg} missing {tok}"
+
+rc, raw, plain = run_tty(["bash", inst, "-h"])
+assert rc == 0, f"install.sh -h rc={rc}"
+assert "\x1b[38;2;" in raw, "install.sh -h missing TrueColor ANSI"
+assert "Installer Help" in plain, "install.sh -h missing Installer Help header"
+assert "--no-modify-path" in plain, "install.sh -h missing --no-modify-path"
+
+# Styled CLI errors: unknown flags exit 1 with aligned ✕ + ╰ hint
+rc, raw, plain = run_tty(["bash", upd, "--unknown-flag"])
+assert rc == 1, f"update.sh --unknown-flag expected rc=1, got {rc}"
+assert "\x1b[38;2;250;66;62m" in raw, "update.sh error missing TrueColor red"
+assert "unknown option" in plain and "update -h" in plain, f"update.sh error text: {plain}"
+
+rc, raw, plain = run_tty(["bash", inst, "--unknown-flag"])
+assert rc == 1, f"install.sh --unknown-flag expected rc=1, got {rc}"
+assert "\x1b[38;2;250;66;62m" in raw, "install.sh error missing TrueColor red"
+assert "unknown option" in plain and "install.sh -h" in plain, f"install.sh error text: {plain}"
+PY
+
+# Styled floor refusal in PTY renders TrueColor red ✕ + │ rail
+python3 - "$U_RT/scripts/update.sh" "$U_RT" "$U_BIN" "$U_TOOLS:$PATH" "$M_GLIBC" "$TMP" "$DSH_NPM_SUPPORT_FLOOR" <<'PY' || fail "PTY floor refusal check failed"
+import os, pty, re, subprocess, sys
+
+upd, rt, bdir, path_env, glibc, tmpdir, floor = sys.argv[1:]
+ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+m, s = pty.openpty()
+env = os.environ.copy()
+env.update({
+    "PATH": path_env, "GLIBC_PREFIX": glibc, "TMPDIR": tmpdir,
+    "DSH_RUNTIME_DIR": rt, "DSH_BIN_DIR": bdir, "DSH_UPDATER_REFRESHED": "1",
+    "TERM": "xterm-256color", "COLORTERM": "truecolor", "COLUMNS": "80",
+})
+env.pop("NO_COLOR", None)
+p = subprocess.Popen(["bash", upd, "-v", "0.1.0", "-y"], stdin=s, stdout=s, stderr=s, env=env)
+os.close(s)
+buf = []
+while True:
+    try:
+        d = os.read(m, 4096)
+        if not d: break
+        buf.append(d)
+    except OSError:
+        break
+os.close(m)
+rc = p.wait()
+raw = b"".join(buf).decode("utf-8", errors="replace")
+plain = ansi_re.sub("", raw)
+assert rc != 0, "expected floor refusal non-zero exit"
+assert "\x1b[38;2;250;66;62m" in raw, "floor refusal missing TrueColor red"
+assert "✕" in plain and "│" in plain and floor in plain, f"unexpected floor refusal output: {plain}"
+PY
+echo "OK: scripts/update.sh offline mock E2E (check, patches --from, floor guard, staging isolation, TTY help & errors)"

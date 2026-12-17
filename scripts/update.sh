@@ -47,6 +47,7 @@ REPO="${DSH_REPO:-ErEbusE/dsh-termux}"
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
 
 # --- Adaptive terminal styling (DeepSeek Harness palette) --------------------
+DSH_UI_STYLE=1
 USE_COLOR=0
 USE_TRUECOLOR=0
 if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ] && { [ -t 1 ] || [ -t 2 ]; }; then
@@ -145,7 +146,12 @@ ui_warn() {
 }
 
 ui_err() {
-  printf '  %s✕%s  %s%s%s\n' "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" >&2
+  printf '  %s✕%s  %s%-11s%s %s%s%s\n' \
+    "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" "$DS_TEXT" "$2" "$NC" >&2
+}
+
+ui_hint() {
+  printf '     %s╰%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$1" "$NC" >&2
 }
 
 ui_display_path() {
@@ -157,16 +163,33 @@ ui_display_path() {
 }
 
 dump_log_on_error() {
-  local logfile="$1" line
+  local logfile="$1" line clean
   [ -s "$logfile" ] || return 0
   while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    clean="${line#!! }"
     case "$line" in
-      *"!!"*|*"npm error"*|*"ERR!"*)
-        printf '     %s%s%s\n' "$DS_RED" "$line" "$NC" >&2 ;;
+      *"!!"*|*"npm error"*|*"ERR!"*|*"curl:"*|*"error:"*|*"FAIL"*)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_RED" "$clean" "$NC" >&2 ;;
       *)
-        printf '     %s%s%s\n' "$DS_MUTED" "$line" "$NC" >&2 ;;
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$clean" "$NC" >&2 ;;
     esac
   done < "$logfile"
+}
+
+dump_warn_text() {
+  local text="$1" line trimmed
+  [ -n "$text" ] || return 0
+  while IFS= read -r line; do
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    [ -n "$trimmed" ] || continue
+    case "$trimmed" in
+      WARNING:*)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_AMBER" "${trimmed#WARNING: }" "$NC" >&2 ;;
+      *)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$trimmed" "$NC" >&2 ;;
+    esac
+  done <<< "$text"
 }
 
 # --- Unified temp cleanup & Braille spinner runner ---------------------------
@@ -296,7 +319,128 @@ TAG=""
 FROM_PATH=""
 FORCE=0
 
-usage() { sed -n '/^# help-begin/,/^# help-end/{//!p;}' "$0" >&2; exit 0; }
+highlight_inline_code() {
+  local rest="$1" base="$2" out="" before code
+  while [[ "$rest" == *'`'*'`'* ]]; do
+    before="${rest%%\`*}"
+    rest="${rest#*\`}"
+    code="${rest%%\`*}"
+    rest="${rest#*\`}"
+    out+="${base}${before}${DS_TEXT}${code}${base}"
+  done
+  out+="${base}${rest}${NC}"
+  printf '%s' "$out"
+}
+
+style_usage_token() {
+  local core="$1" pre="" suf=""
+  while [[ "$core" == "["* ]]; do pre+="${DS_DIM}["; core="${core#\[}"; done
+  while [[ "$core" == *"]" ]]; do suf="${DS_DIM}]${suf}"; core="${core%\]}"; done
+  if [ "$core" = "|" ]; then
+    printf '%s%s|%s%s' "$pre" "$DS_DIM" "$suf" "$NC"
+  elif [[ "$core" == -* ]]; then
+    printf '%s%s%s%s%s' "$pre" "$DS_BLUE_300" "$core" "$suf" "$NC"
+  elif [[ "$core" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
+    printf '%s%s%s%s%s' "$pre" "$DS_ICE" "$core" "$suf" "$NC"
+  elif [ "$core" = "patches" ] || [ "$core" = "check" ]; then
+    printf '%s%s%s%s%s%s' "$pre" "$BOLD" "$DS_BLUE_300" "$core" "$suf" "$NC"
+  else
+    printf '%s%s%s%s%s%s' "$pre" "$BOLD" "$DS_TEXT" "$core" "$suf" "$NC"
+  fi
+}
+
+style_usage_cmd() {
+  local cmd="$1" tok out="" styled=""
+  for tok in $cmd; do
+    styled="$(style_usage_token "$tok")"
+    if [ -n "$out" ]; then out+=" "; fi
+    out+="$styled"
+  done
+  printf '%s' "$out"
+}
+
+style_flag_spec() {
+  local spec="$1" tok out="" part=""
+  for tok in $spec; do
+    if [[ "$tok" == *, ]]; then
+      part="${DS_BLUE_300}${tok%,}${DS_DIM},${NC}"
+    elif [[ "$tok" == -* ]]; then
+      part="${DS_BLUE_300}${tok}${NC}"
+    elif [[ "$tok" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
+      part="${DS_ICE}${tok}${NC}"
+    else
+      part="${DS_TEXT}${tok}${NC}"
+    fi
+    if [ -n "$out" ]; then out+=" "; fi
+    out+="$part"
+  done
+  printf '%s' "$out"
+}
+
+render_styled_help() {
+  ui_header "Updater Help"
+  local raw line section="" seen_content=0
+  local re_sec='^([A-Za-z]+):$'
+  local re_col='^  ([^ ].*[^ ]|[^ ])(  +)(.+)$'
+  local left gap right styled_left styled_right trimmed
+  while IFS= read -r raw; do
+    line="${raw#\#}"
+    line="${line# }"
+    if [ -z "$line" ]; then
+      if [ "$seen_content" = "1" ]; then printf '\n'; fi
+      continue
+    fi
+    seen_content=1
+    if [[ "$line" =~ $re_sec ]]; then
+      section="${BASH_REMATCH[1]}"
+      printf '  %s▸%s %s%s%s%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$section" "$NC"
+    elif [[ "$line" =~ $re_col ]]; then
+      left="${BASH_REMATCH[1]}"
+      gap="${BASH_REMATCH[2]}"
+      right="${BASH_REMATCH[3]}"
+      case "$section" in
+        Usage)
+          styled_left="$(style_usage_cmd "$left")"
+          styled_right="$(highlight_inline_code "$right" "$DS_MUTED")"
+          ;;
+        Subcommands)
+          styled_left="${BOLD}${DS_BLUE_300}${left}${NC}"
+          styled_right="$(highlight_inline_code "$right" "$DS_SUB")"
+          ;;
+        Flags)
+          styled_left="$(style_flag_spec "$left")"
+          styled_right="$(highlight_inline_code "$right" "$DS_MUTED")"
+          ;;
+        *)
+          styled_left="${DS_TEXT}${left}${NC}"
+          styled_right="$(highlight_inline_code "$right" "$DS_MUTED")"
+          ;;
+      esac
+      if [ "$TERM_COLS" -lt 68 ] && [ $(( 4 + ${#left} + ${#gap} + ${#right} )) -gt "$TERM_COLS" ]; then
+        printf '    %s\n      %s\n' "$styled_left" "$styled_right"
+      else
+        printf '    %s%s%s\n' "$styled_left" "$gap" "$styled_right"
+      fi
+    else
+      if [ "$TERM_COLS" -lt 68 ]; then
+        trimmed="${line#"${line%%[![:space:]]*}"}"
+        printf '      %s\n' "$(highlight_inline_code "$trimmed" "$DS_SUB")"
+      else
+        printf '  %s\n' "$(highlight_inline_code "$line" "$DS_SUB")"
+      fi
+    fi
+  done < <(sed -n '/^# help-begin/,/^# help-end/{//!p;}' "$0")
+  printf '\n  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+}
+
+usage() {
+  if [ "$USE_COLOR" = "1" ] && [ -t 2 ]; then
+    render_styled_help >&2
+  else
+    sed -n '/^# help-begin/,/^# help-end/{//!p;}' "$0" >&2
+  fi
+  exit 0
+}
 
 if [ $# -gt 0 ]; then
   case "$1" in
@@ -309,17 +453,20 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) DSH_ASSUME_YES=1 ;;
     -v|--version)
-      [ $# -ge 2 ] || { ui_err "update.sh: -v/--version needs a version"; exit 2; }
+      [ $# -ge 2 ] || { ui_err "Usage" "-v/--version requires a version"; ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."; exit 2; }
       SPEC="$2"; shift ;;
     -t|--tag)
-      [ $# -ge 2 ] || { ui_err "update.sh: -t/--tag needs a dist-tag"; exit 2; }
+      [ $# -ge 2 ] || { ui_err "Usage" "-t/--tag requires a dist-tag"; ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."; exit 2; }
       TAG="$2"; shift ;;
     --from)
-      [ $# -ge 2 ] || { ui_err "update.sh: --from needs a path"; exit 2; }
+      [ $# -ge 2 ] || { ui_err "Usage" "--from requires a path"; ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."; exit 2; }
       FROM_PATH="$2"; shift ;;
     --force) FORCE=1 ;;
     -h|--help) usage ;;
-    *) ui_err "update.sh: unknown option: $1"; usage ;;
+    *)
+      ui_err "Usage" "unknown option: $1"
+      ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."
+      exit 1 ;;
   esac
   shift
 done
@@ -328,11 +475,13 @@ done
 
 require_runtime() {
   if [ ! -x "$NODE_BIN" ]; then
-    ui_err "glibc Node not found at $NODE_BIN. Run: bash scripts/setup.sh"
+    ui_err "Runtime" "glibc Node not found at $(ui_display_path "$NODE_BIN")"
+    ui_hint "Install or rebuild with: bash scripts/setup.sh"
     exit 1
   fi
   if [ ! -d "$APP_DIR/node_modules/@deepseek-ai/dsh" ]; then
-    ui_err "dsh not installed in $APP_DIR. Run: bash scripts/setup.sh"
+    ui_err "Runtime" "dsh is not installed in $(ui_display_path "$APP_DIR")"
+    ui_hint "Install or rebuild with: bash scripts/setup.sh"
     exit 1
   fi
 }
@@ -513,7 +662,7 @@ cmd_check() {
     "$DS_BLUE_300" "$NC" "$DS_MUTED" "dsh" "$NC" "$DS_TEXT" "$dsh_ver" "$NC" "$DS_MUTED" "$DSH_NPM_SUPPORT_FLOOR" "$NC"
 
   printf '\n'
-  printf '  %snpm dist-tags%s\n' "$DS_SUB" "$NC"
+  printf '  %s▸%s %s%snpm dist-tags%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
   if [ -n "$tags_json" ]; then
     local parsed k v badge
     parsed="$(run_glibc_node "$NODE_BIN" -e '
@@ -565,6 +714,7 @@ cmd_patches() {
   make_work_dir work "patches"
 
   if ! run_with_spinner "Checking glibc Node..." "$work/node.log" configure_glibc_node "$NODE_BIN"; then
+    ui_err "Runtime" "Failed to configure glibc Node."
     dump_log_on_error "$work/node.log"
     exit 1
   fi
@@ -583,7 +733,7 @@ cmd_patches() {
 
   if ! run_with_spinner "Staging patch set ($src_desc)..." "$work/stage.log" \
     stage_and_validate_patch_set "$stage" "$work"; then
-    ui_err "Failed to stage or validate patch set ($src_desc)."
+    ui_err "Patches" "Failed to stage or validate patch set ($src_desc)."
     dump_log_on_error "$work/stage.log"
     exit 1
   fi
@@ -597,7 +747,7 @@ cmd_patches() {
 
   if [ "$old_sig" = "$new_sig" ] && [ "$FORCE" != 1 ]; then
     ui_ok "Patch set" "already current (v${old_ver}; ${src_desc})"
-    printf '     %sPass --force to re-apply.%s\n\n' "$DS_MUTED" "$NC"
+    printf '     %s╰%s  %sPass --force to re-apply.%s\n\n' "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
     return 0
   fi
 
@@ -616,7 +766,7 @@ cmd_patches() {
   if [ -n "$old_set" ] && [ -f "$old_set/registry.sh" ]; then
     if ! run_with_spinner "Reversing previous patch set..." "$work/reverse.log" \
       _reverse_old_patch_set "$old_set"; then
-      ui_err "Failed to reverse previous patch set."
+      ui_err "Reverse" "Failed to reverse previous patch set."
       dump_log_on_error "$work/reverse.log"
       exit 1
     fi
@@ -626,8 +776,9 @@ cmd_patches() {
 
   if ! run_with_spinner "Applying refreshed patch set..." "$work/apply.log" \
     _apply_refreshed_patch_set; then
-    ui_err "Failed to apply refreshed patch set."
+    ui_err "Patches" "Failed to apply refreshed patch set."
     dump_log_on_error "$work/apply.log"
+    ui_hint "See PATCHES.md to update any drifted patch."
     exit 1
   fi
   patch_summary="$(summarize_patch_log "$work/apply.log")"
@@ -703,7 +854,7 @@ pick_target_spec() {
 
   local -a keys=() vals=()
   local k v i=1 choice badge floor_rc
-  printf '\n  %sSelect target version:%s\n' "$DS_SUB" "$NC" >&2
+  printf '\n  %s▸%s %s%sSelect target version%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" >&2
   if [ -n "$tags_json" ]; then
     while IFS=$'\t' read -r k v; do
       [ -n "$k" ] || continue
@@ -731,6 +882,10 @@ pick_target_spec() {
   fi
   if [ "$choice" = "0" ]; then
     read -r -p "  ${DS_BLUE_450}▸${NC} Exact version (e.g. ${DSH_NPM_SUPPORT_FLOOR}): " SPEC
+    if [ -z "$SPEC" ]; then
+      ui_err "Version" "No version entered."
+      exit 1
+    fi
     printf '@deepseek-ai/dsh@%s\n' "$SPEC"
     return
   fi
@@ -738,6 +893,7 @@ pick_target_spec() {
     printf '@deepseek-ai/dsh@%s\n' "${keys[$((choice - 1))]}"
     return
   fi
+  ui_warn "Select" "unrecognized choice '$choice'; defaulting to latest"
   printf '@deepseek-ai/dsh@latest\n'
 }
 
@@ -745,19 +901,19 @@ cmd_dsh() {
   ui_header "Updater"
   require_runtime
 
-  local work node_ver proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary
+  local work node_ver proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary mig_warn
   make_work_dir work "dsh"
 
   if ! run_with_spinner "Checking glibc Node..." "$work/node.log" configure_glibc_node "$NODE_BIN"; then
+    ui_err "Runtime" "Failed to configure glibc Node."
     dump_log_on_error "$work/node.log"
     exit 1
   fi
 
   node_ver="$(local_node_version)"
   if ! validate_node_version "$node_ver" >/dev/null 2>&1; then
-    ui_err "Installed Node.js v${node_ver} is below dsh's requirement (^24.22.3 || >=26.13.1)."
-    printf '     %sReinstall with the latest release or run: bash scripts/install-node.sh%s\n' \
-      "$DS_MUTED" "$NC" >&2
+    ui_err "Node.js" "Installed Node.js v${node_ver} is below requirement (^24.22.3 || >=26.13.1)."
+    ui_hint "Reinstall with the latest release or run: bash scripts/install-node.sh"
     exit 1
   fi
 
@@ -785,7 +941,7 @@ cmd_dsh() {
   # Resolve to ONE exact version (using JSON dist-tags first, registry fallback).
   local want
   want="$(dsh_spec_version "$target_spec")" || {
-    ui_err "Invalid target spec: $target_spec"
+    ui_err "Version" "Invalid target spec: $target_spec"
     exit 1
   }
   [ -n "$want" ] || want="latest"
@@ -804,15 +960,22 @@ cmd_dsh() {
     fi
   fi
   [ -n "$target_ver" ] || {
-    ui_err "Cannot resolve '$target_spec' to a single @deepseek-ai/dsh version."
+    ui_err "Version" "Cannot resolve '$target_spec' to a single @deepseek-ai/dsh version."
+    ui_hint "Check network connectivity or pass an exact version with -v <ver>."
     exit 1
   }
 
   floor_rc=0; dsh_version_below_floor "$target_ver" || floor_rc=$?
   case "$floor_rc" in
-    0) dsh_floor_refusal "$target_ver" "update to"; exit 1 ;;
+    0)
+      dsh_floor_refusal "$target_ver" "update to" >"$work/floor.log" 2>&1 || true
+      ui_err "Version" "Refusing to update to dsh ${target_ver} (below floor ${DSH_NPM_SUPPORT_FLOOR})."
+      dump_log_on_error "$work/floor.log"
+      exit 1 ;;
     1) ;;
-    *) ui_err "Uncomparable version: $target_ver"; exit 1 ;;
+    *)
+      ui_err "Version" "Uncomparable version: $target_ver"
+      exit 1 ;;
   esac
 
   ui_info "Target" "@deepseek-ai/dsh@${target_ver}"
@@ -824,17 +987,20 @@ cmd_dsh() {
   cd "$APP_DIR"
   if ! run_with_spinner "Installing @deepseek-ai/dsh@${target_ver} ..." "$work/npm.log" \
     run_glibc_node "$NODE_BIN" "$NPM_CLI" install "@deepseek-ai/dsh@${target_ver}" --ignore-scripts; then
-    ui_err "npm install failed for @deepseek-ai/dsh@${target_ver}."
+    ui_err "Install" "npm install failed for @deepseek-ai/dsh@${target_ver}."
     dump_log_on_error "$work/npm.log"
+    if grep -qE 'EIDLETIMEOUT|ETIMEDOUT|ECONNRESET' "$work/npm.log" 2>/dev/null; then
+      ui_hint "Network timeout? Retry with throttled sockets: npm_config_maxsockets=6 ${DSH_CMD_NAME:-dsh} update -v ${target_ver} -y"
+    fi
     exit 1
   fi
   ui_ok "Installed" "@deepseek-ai/dsh@${target_ver} (${LAST_ELAPSED}s)"
 
   if ! run_with_spinner "Applying Android patches..." "$work/patches.log" \
     dsh_apply_patch_set "$APP_DIR" "$PATCHES_DIR"; then
-    ui_err "Patches do not apply to @deepseek-ai/dsh@${target_ver}."
+    ui_err "Patches" "Patches do not apply to @deepseek-ai/dsh@${target_ver}."
     dump_log_on_error "$work/patches.log"
-    printf '     %sSee PATCHES.md to update the failing patch.%s\n' "$DS_MUTED" "$NC" >&2
+    ui_hint "See PATCHES.md to update the failing patch."
     exit 1
   fi
   patch_summary="$(summarize_patch_log "$work/patches.log")"
@@ -842,7 +1008,7 @@ cmd_dsh() {
 
   if ! run_with_spinner "Configuring glibc ELFs..." "$work/elf.log" \
     configure_glibc_app_binaries "$APP_DIR"; then
-    ui_err "Failed to configure bundled glibc ELFs."
+    ui_err "Runtime" "Failed to configure bundled glibc ELFs."
     dump_log_on_error "$work/elf.log"
     exit 1
   fi
@@ -850,7 +1016,11 @@ cmd_dsh() {
   ui_ok "Runtime" "glibc ELFs & launcher updated"
 
   new_ver="$(local_dsh_version)"
-  dsh_warn_removed_agent_loop_agents "$target_ver" "${DSH_HOME:-$HOME/.dsh}" || true
+  mig_warn="$(dsh_warn_removed_agent_loop_agents "$target_ver" "${DSH_HOME:-$HOME/.dsh}" 2>&1 || true)"
+  if [ -n "$mig_warn" ]; then
+    ui_warn "Migration" "legacy agent-loop 'agents:' detected (not modified)"
+    dump_warn_text "$mig_warn"
+  fi
 
   print_completion "$proj_ver" "dsh ${current_ver} -> ${new_ver}" \
     "Node v${node_ver} · Termux arm64" "dsh"

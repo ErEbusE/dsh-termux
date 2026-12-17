@@ -15,6 +15,7 @@ BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
 PIPE_MODE=0
 
 # --- Adaptive terminal styling (DeepSeek Harness palette) --------------------
+DSH_UI_STYLE=1
 USE_COLOR=0
 USE_TRUECOLOR=0
 if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ] && { [ -t 1 ] || [ -t 2 ]; }; then
@@ -92,9 +93,10 @@ ui_rule() {
 }
 
 ui_header() {
+  local subtitle="${1:-Termux Installer}"
   printf '\n'
-  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %sTermux Installer%s\n' \
-    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$NC"
+  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
+    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
   printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
   ui_rule
 }
@@ -120,7 +122,27 @@ ui_warn() {
 }
 
 ui_err() {
-  printf '  %s✕%s  %s%s%s\n' "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" >&2
+  printf '  %s✕%s  %s%-11s%s %s%s%s\n' \
+    "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" "$DS_TEXT" "$2" "$NC" >&2
+}
+
+ui_hint() {
+  printf '     %s╰%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$1" "$NC" >&2
+}
+
+dump_log_on_error() {
+  local logfile="$1" line clean
+  [ -s "$logfile" ] || return 0
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    clean="${line#!! }"
+    case "$line" in
+      *"!!"*|*"curl:"*|*"error:"*|*"ERR!"*|*"FAIL"*)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_RED" "$clean" "$NC" >&2 ;;
+      *)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$clean" "$NC" >&2 ;;
+    esac
+  done < "$logfile"
 }
 
 ui_pretty_path() {
@@ -137,7 +159,7 @@ ui_pretty_path() {
   fi
 }
 
-usage() {
+usage_plain() {
   cat <<'EOF'
 dsh-termux installer — DeepSeek Harness runtime for Termux (Android arm64)
 
@@ -161,28 +183,87 @@ Examples:
 EOF
 }
 
+usage_opt() {
+  local raw_left="$1" styled_left="$2" desc="$3" pad_len pad
+  if [ "$TERM_COLS" -lt 68 ] && [ $(( 25 + ${#desc} )) -gt "$TERM_COLS" ]; then
+    printf '    %s\n      %s%s%s\n' "$styled_left" "$DS_MUTED" "$desc" "$NC"
+  else
+    pad_len=$(( 21 - ${#raw_left} ))
+    [ "$pad_len" -lt 2 ] && pad_len=2
+    pad="$(printf '%*s' "$pad_len" "")"
+    printf '    %s%s%s%s%s\n' "$styled_left" "$pad" "$DS_MUTED" "$desc" "$NC"
+  fi
+}
+
+usage_styled() {
+  ui_header "Installer Help"
+  printf '  %s▸%s %s%sUsage%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+  printf '    %s%sbash install.sh%s %s[%s%soptions%s%s]%s\n\n' \
+    "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_ICE" "$NC" "$DS_DIM" "$NC"
+
+  printf '  %s▸%s %s%sOptions%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+  usage_opt "-y, --yes" \
+    "${DS_BLUE_300}-y${DS_DIM},${NC} ${DS_BLUE_300}--yes${NC}" \
+    "auto-accept prompts (automatic when piped via curl | bash)"
+  usage_opt "-r, --release TAG" \
+    "${DS_BLUE_300}-r${DS_DIM},${NC} ${DS_BLUE_300}--release${NC} ${DS_ICE}TAG${NC}" \
+    "GitHub release tag to install (default: latest; or \$DSH_RELEASE)"
+  usage_opt "-p, --package FILE" \
+    "${DS_BLUE_300}-p${DS_DIM},${NC} ${DS_BLUE_300}--package${NC} ${DS_ICE}FILE${NC}" \
+    "install from a local runtime tarball (offline)"
+  usage_opt "--prefix DIR" \
+    "${DS_BLUE_300}--prefix${NC} ${DS_ICE}DIR${NC}" \
+    "runtime directory (default: ~/.local/opt/dsh-termux)"
+  usage_opt "--bin DIR" \
+    "${DS_BLUE_300}--bin${NC} ${DS_ICE}DIR${NC}" \
+    "symlink directory for dsh (default: ~/.local/bin)"
+  usage_opt "--no-modify-path" \
+    "${DS_BLUE_300}--no-modify-path${NC}" \
+    "do not modify shell config files (.bashrc, .zshrc, config.fish)"
+  usage_opt "-h, --help" \
+    "${DS_BLUE_300}-h${DS_DIM},${NC} ${DS_BLUE_300}--help${NC}" \
+    "show this help"
+
+  printf '\n  %s▸%s %s%sExamples%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+  printf '    %scurl -fsSL%s %shttps://github.com/%s/releases/latest/download/install.sh%s %s|%s %sbash%s\n' \
+    "$DS_TEXT" "$NC" "$DS_BLUE_300" "$REPO" "$NC" "$DS_DIM" "$NC" "$DS_TEXT" "$NC"
+  printf '    %sbash install.sh%s %s-p%s %s./dsh-termux-runtime.tar.gz%s %s-y%s\n' \
+    "$DS_TEXT" "$NC" "$DS_BLUE_300" "$NC" "$DS_ICE" "$NC" "$DS_BLUE_300" "$NC"
+  printf '    %sbash install.sh%s %s--no-modify-path%s\n' \
+    "$DS_TEXT" "$NC" "$DS_BLUE_300" "$NC"
+  printf '\n  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+}
+
+usage() {
+  if [ "$USE_COLOR" = "1" ] && [ -t 1 ]; then
+    usage_styled
+  else
+    usage_plain
+  fi
+}
+
 while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) DSH_ASSUME_YES=1 ;;
     -r|--release)
-      [ $# -ge 2 ] || { ui_err "install.sh: -r/--release needs a tag"; exit 2; }
+      [ $# -ge 2 ] || { ui_err "Usage" "-r/--release requires a tag"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       RELEASE="$2"; shift ;;
     -p|--package)
-      [ $# -ge 2 ] || { ui_err "install.sh: -p/--package needs a file path"; exit 2; }
+      [ $# -ge 2 ] || { ui_err "Usage" "-p/--package requires a file path"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       PKG="$2"; shift ;;
     --prefix)
-      [ $# -ge 2 ] || { ui_err "install.sh: --prefix needs a directory"; exit 2; }
+      [ $# -ge 2 ] || { ui_err "Usage" "--prefix requires a directory"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       PREFIX="$2"; shift ;;
     --bin)
-      [ $# -ge 2 ] || { ui_err "install.sh: --bin needs a directory"; exit 2; }
+      [ $# -ge 2 ] || { ui_err "Usage" "--bin requires a directory"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       BIN_DIR="$2"; shift ;;
     --no-modify-path)
       NO_MODIFY_PATH=1 ;;
     -h|--help)
       usage; exit 0 ;;
     *)
-      ui_err "install.sh: unknown option: $1"
-      usage >&2
+      ui_err "Usage" "unknown option: $1"
+      ui_hint "Run 'bash install.sh -h' for usage."
       exit 1 ;;
   esac
   shift
@@ -349,9 +430,6 @@ download_with_progress() {
   exec 4>&-
   CURSOR_HIDDEN=0
 
-  if [ "$ret" -ne 0 ] && [ -s "$errfile" ]; then
-    ui_err "$(head -n 1 "$errfile")"
-  fi
   return "$ret"
 }
 
@@ -360,7 +438,7 @@ ui_header
 
 ARCH="$(uname -m)"
 if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
-  ui_err "Only arm64/aarch64 devices are supported (detected: $ARCH)."
+  ui_err "Preflight" "Only arm64/aarch64 devices are supported (detected: $ARCH)."
   exit 1
 fi
 
@@ -372,9 +450,8 @@ if [ -z "$PKG" ]; then
   command -v curl >/dev/null 2>&1 || missing_tools+=("curl")
 fi
 if [ "${#missing_tools[@]}" -gt 0 ]; then
-  ui_err "Missing required Termux tools: ${missing_tools[*]}"
-  printf '     %sInstall with:%s  pkg install glibc-repo && pkg install glibc glibc-runner\n' \
-    "$DS_MUTED" "$NC" >&2
+  ui_err "Preflight" "Missing required Termux tools: ${missing_tools[*]}"
+  ui_hint "Install with: pkg install glibc-repo && pkg install glibc glibc-runner"
   exit 1
 fi
 
@@ -420,12 +497,16 @@ if [ -z "$PKG" ]; then
 
   if [ -t 2 ] && [ "${TERM:-}" != "dumb" ]; then
     if ! download_with_progress "$URL" "$DOWNLOADED"; then
-      ui_err "Download failed. Check network or tag '$RELEASE', or pass -p <tarball>."
+      ui_err "Download" "Failed to download $ASSET ($RELEASE)"
+      dump_log_on_error "${DOWNLOADED}.err"
+      ui_hint "Check network or tag '$RELEASE', or pass -p <tarball>."
       exit 1
     fi
   else
-    if ! curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -sS -o "$DOWNLOADED" "$URL"; then
-      ui_err "Download failed. Check network or tag '$RELEASE', or pass -p <tarball>."
+    if ! curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -sS -o "$DOWNLOADED" "$URL" 2>"${DOWNLOADED}.err"; then
+      ui_err "Download" "Failed to download $ASSET ($RELEASE)"
+      dump_log_on_error "${DOWNLOADED}.err"
+      ui_hint "Check network or tag '$RELEASE', or pass -p <tarball>."
       exit 1
     fi
   fi
@@ -436,20 +517,22 @@ if [ -z "$PKG" ]; then
 fi
 
 if [ ! -f "$PKG" ]; then
-  ui_err "Runtime tarball not found: $PKG"
+  ui_err "Tarball" "Runtime tarball not found: $PKG"
+  ui_hint "Pass a valid file path with -p <tarball>, or omit -p to download from GitHub."
   exit 1
 fi
 PKG="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
 
 # --- Validate tarball before touching $PREFIX --------------------------------
 TAR_LIST="$WORK_DIR/tar.list"
-if ! tar -tzf "$PKG" > "$TAR_LIST" 2>/dev/null; then
-  ui_err "Invalid or corrupted runtime tarball: $PKG"
+if ! tar -tzf "$PKG" > "$TAR_LIST" 2>"$WORK_DIR/tar.err"; then
+  ui_err "Tarball" "Invalid or corrupted runtime tarball: $(ui_pretty_path "$PKG")"
+  dump_log_on_error "$WORK_DIR/tar.err"
   exit 1
 fi
 for req in "lib/common.sh" "node/bin/node" "app/node_modules/@deepseek-ai/dsh/lib/bin.js"; do
   if ! grep -Eq "^(\./)?${req}$" "$TAR_LIST"; then
-    ui_err "Runtime tarball is missing required entry: $req"
+    ui_err "Tarball" "Runtime tarball is missing required entry: $req"
     exit 1
   fi
 done
@@ -468,7 +551,7 @@ tar -xzf "$PKG" -C "$PREFIX" lib/common.sh
 # shellcheck source=../lib/common.sh
 source "$PREFIX/lib/common.sh"
 
-if ! ask_yes_no "Install dsh-termux into $PREFIX?"; then
+if ! ask_yes_no "Install dsh-termux into $(ui_pretty_path "$PREFIX")?"; then
   if [ "$HAD_COMMON" = "1" ]; then
     cp "$WORK_DIR/common.sh.bak" "$PREFIX/lib/common.sh"
   elif [ "$HAD_PREFIX" = "0" ]; then
@@ -494,13 +577,21 @@ NODE_BIN="$PREFIX/node/bin/node"
 APP_DIR="$PREFIX/app"
 DSH_BIN="$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
-[ -x "$NODE_BIN" ] || { ui_err "Missing node binary: $NODE_BIN"; exit 1; }
-[ -f "$DSH_BIN" ]  || { ui_err "Missing dsh entry: $DSH_BIN"; exit 1; }
+[ -x "$NODE_BIN" ] || { ui_err "Runtime" "Missing node binary: $NODE_BIN"; exit 1; }
+[ -f "$DSH_BIN" ]  || { ui_err "Runtime" "Missing dsh entry: $DSH_BIN"; exit 1; }
 
 # --- Configure direct-exec ELF interpreters + launcher -----------------------
 ui_step "Runtime" "Configuring glibc direct-exec & launcher..."
-configure_glibc_node "$NODE_BIN"
-configure_glibc_app_binaries "$APP_DIR"
+if ! configure_glibc_node "$NODE_BIN" >"$WORK_DIR/runtime.log" 2>&1; then
+  ui_err "Runtime" "Failed to configure glibc Node for direct exec."
+  dump_log_on_error "$WORK_DIR/runtime.log"
+  exit 1
+fi
+if ! configure_glibc_app_binaries "$APP_DIR" >"$WORK_DIR/app-elf.log" 2>&1; then
+  ui_err "Runtime" "Failed to configure bundled glibc ELFs."
+  dump_log_on_error "$WORK_DIR/app-elf.log"
+  exit 1
+fi
 
 WRAPPER="$PREFIX/bin/dsh"
 write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$PREFIX/scripts/update.sh"
@@ -518,7 +609,7 @@ else
     if [ -L "$LINK" ] && [ "$DSH_ASSUME_YES" = "1" ]; then
       ui_info "Symlink" "replacing existing link -> $(readlink "$LINK" 2>/dev/null || true)"
     fi
-    if ! ask_yes_no "Replace existing $LINK?"; then
+    if ! ask_yes_no "Replace existing $(ui_pretty_path "$LINK")?"; then
       ui_info "Symlink" "skipped (run '$(ui_pretty_path "$WRAPPER")' directly)"
       SKIP_LINK=1
     fi
@@ -539,7 +630,7 @@ elif declare -F dsh_ensure_path_in_rc >/dev/null 2>&1; then
   RC_DISPLAY="$(dsh_display_path "$RC_FILE")"
   if [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
     ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
-  elif ask_yes_no "Add '$BIN_DIR' to PATH in $RC_DISPLAY (tagged # dsh-termux)?"; then
+  elif ask_yes_no "Add '$(ui_pretty_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged # dsh-termux)?"; then
     if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
       if [ "${DSH_PATH_STATUS:-}" = "added" ]; then
         PATH_ADDED=1
@@ -550,7 +641,7 @@ elif declare -F dsh_ensure_path_in_rc >/dev/null 2>&1; then
     else
       ui_warn "Shell PATH" "could not write $RC_DISPLAY — add manually:"
       while IFS= read -r snippet_line; do
-        printf '     %s%s%s\n' "$DS_MUTED" "$snippet_line" "$NC" >&2
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$snippet_line" "$NC" >&2
       done < <(dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR")
     fi
   else
@@ -563,7 +654,7 @@ else
   TAG="# dsh-termux"
   if [ -f "$BASHRC" ] && grep -qF "$TAG" "$BASHRC" 2>/dev/null; then
     ui_ok "Shell PATH" "already configured in ~/.bashrc ($TAG)"
-  elif ask_yes_no "Add '$BIN_DIR' to PATH in ~/.bashrc (tagged $TAG)?"; then
+  elif ask_yes_no "Add '$(ui_pretty_path "$BIN_DIR")' to PATH in ~/.bashrc (tagged $TAG)?"; then
     # shellcheck disable=SC2016
     printf '\n%s\ncase ":$PATH:" in\n  *":%s:"*) ;;\n  *) export PATH="%s:$PATH" ;;\nesac\n' \
       "$TAG" "$BIN_DIR" "$BIN_DIR" >> "$BASHRC"
