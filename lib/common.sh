@@ -613,3 +613,151 @@ dsh_warn_removed_agent_loop_agents() {
   echo "         Fix: remove the 'agents:' line/block under agent-loop (keep maxParallelToolCalls)."
   return 0
 }
+
+# --- Shell PATH helpers ------------------------------------------------------
+# Shared by packaging/install.sh and scripts/wire-launcher.sh so both install
+# paths emit the exact same runtime-conditional PATH guard (never an
+# install-time PATH check that skips writing or an unconditional export that
+# duplicates PATH entries on re-source).
+
+# dsh_display_path <path> -> replace leading $HOME with ~ for friendly output.
+dsh_display_path() {
+  local p="${1:-}" home="${HOME:-}"
+  while [ "${#home}" -gt 1 ] && [[ "$home" == */ ]]; do
+    home="${home%/}"
+  done
+  if [ -n "$home" ] && [ "$p" = "$home" ]; then
+    printf '~'
+  elif [ -n "$home" ] && [[ "$p" == "$home/"* ]]; then
+    printf '%s/%s' "~" "${p#"$home/"}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
+# dsh_format_path_expr <bin_dir> -> portable path expression for RC snippets.
+# Paths under $HOME render as $HOME/... so RC files stay clean and portable;
+# external paths render literally.
+dsh_format_path_expr() {
+  local p="${1:-}" home="${HOME:-}"
+  while [ "${#p}" -gt 1 ] && [[ "$p" == */ ]]; do
+    p="${p%/}"
+  done
+  while [ "${#home}" -gt 1 ] && [[ "$home" == */ ]]; do
+    home="${home%/}"
+  done
+  if [ -n "$home" ] && [ "$p" = "$home" ]; then
+    # shellcheck disable=SC2016
+    printf '%s' '$HOME'
+  elif [ -n "$home" ] && [[ "$p" == "$home/"* ]]; then
+    # shellcheck disable=SC2016
+    printf '$HOME/%s' "${p#"$home/"}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
+# dsh_detect_shell_rc -> prints "<shell_kind>\t<rc_file>".
+# Honors DSH_SHELL (for tests/overrides) before SHELL, defaulting to bash.
+dsh_detect_shell_rc() {
+  local raw_shell shell_name zdot xdg
+  raw_shell="${DSH_SHELL:-${SHELL:-bash}}"
+  shell_name="$(basename "$raw_shell")"
+  zdot="${ZDOTDIR:-$HOME}"
+  xdg="${XDG_CONFIG_HOME:-$HOME/.config}"
+
+  case "$shell_name" in
+    bash)
+      printf 'posix\t%s\n' "$HOME/.bashrc"
+      ;;
+    zsh)
+      printf 'posix\t%s\n' "$zdot/.zshrc"
+      ;;
+    fish)
+      printf 'fish\t%s\n' "$xdg/fish/config.fish"
+      ;;
+    ash)
+      if [ -f "$HOME/.ashrc" ]; then
+        printf 'posix\t%s\n' "$HOME/.ashrc"
+      else
+        printf 'posix\t%s\n' "$HOME/.profile"
+      fi
+      ;;
+    sh|dash)
+      printf 'posix\t%s\n' "$HOME/.profile"
+      ;;
+    *)
+      printf 'posix\t%s\n' "$HOME/.bashrc"
+      ;;
+  esac
+}
+
+# dsh_render_path_snippet <shell_kind> <bin_dir> [tag]
+# Emits a tagged, runtime-conditional PATH guard (POSIX case or fish contains).
+dsh_render_path_snippet() {
+  local kind="$1" bin_dir="$2" tag="${3:-# dsh-termux}"
+  local path_expr
+  path_expr="$(dsh_format_path_expr "$bin_dir")"
+  if [ "$kind" = "fish" ]; then
+    # shellcheck disable=SC2016
+    printf '%s\nif not contains -- "%s" $PATH\n  set -gx PATH "%s" $PATH\nend\n' \
+      "$tag" "$path_expr" "$path_expr"
+  else
+    # shellcheck disable=SC2016
+    printf '%s\ncase ":$PATH:" in\n  *":%s:"*) ;;\n  *) export PATH="%s:$PATH" ;;\nesac\n' \
+      "$tag" "$path_expr" "$path_expr"
+  fi
+}
+
+# dsh_ensure_path_in_rc <bin_dir> [rc_file] [shell_kind]
+# Appends the tagged conditional PATH guard to the detected/given shell RC.
+# Deliberately writes the guard regardless of whether <bin_dir> is currently on
+# $PATH at install time; idempotency is guarded by the "# dsh-termux" tag.
+# Sets DSH_PATH_STATUS (added | exists | unwritable), DSH_PATH_RC_FILE, and
+# DSH_PATH_SHELL_KIND. Returns 0 on added/exists, 1 on unwritable.
+dsh_ensure_path_in_rc() {
+  local bin_dir="$1" rc_file="${2:-}" shell_kind="${3:-}"
+  local tag="# dsh-termux"
+  if [ -z "$rc_file" ] || [ -z "$shell_kind" ]; then
+    local det_kind det_rc
+    IFS=$'\t' read -r det_kind det_rc < <(dsh_detect_shell_rc)
+    [ -n "$shell_kind" ] || shell_kind="$det_kind"
+    [ -n "$rc_file" ] || rc_file="$det_rc"
+  fi
+  # shellcheck disable=SC2034
+  DSH_PATH_RC_FILE="$rc_file"
+  # shellcheck disable=SC2034
+  DSH_PATH_SHELL_KIND="$shell_kind"
+  # shellcheck disable=SC2034
+  DSH_PATH_STATUS=""
+
+  if [ -f "$rc_file" ] && grep -qF "$tag" "$rc_file" 2>/dev/null; then
+    DSH_PATH_STATUS="exists"
+    return 0
+  fi
+
+  local rc_dir
+  rc_dir="$(dirname "$rc_file")"
+  if ! mkdir -p "$rc_dir" 2>/dev/null; then
+    DSH_PATH_STATUS="unwritable"
+    return 1
+  fi
+  if [ ! -e "$rc_file" ]; then
+    if ! : >> "$rc_file" 2>/dev/null; then
+      DSH_PATH_STATUS="unwritable"
+      return 1
+    fi
+  fi
+  if [ ! -w "$rc_file" ]; then
+    DSH_PATH_STATUS="unwritable"
+    return 1
+  fi
+
+  if [ -s "$rc_file" ]; then
+    printf '\n' >> "$rc_file"
+  fi
+  dsh_render_path_snippet "$shell_kind" "$bin_dir" "$tag" >> "$rc_file"
+  # shellcheck disable=SC2034
+  DSH_PATH_STATUS="added"
+  return 0
+}

@@ -22,10 +22,10 @@ pkg install glibc glibc-runner
 **Option A: One-liner from GitHub Releases (recommended)**
 
 ```sh
-curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash -s -- -y
+curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash
 ```
 
-> Pin a specific release: `curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/<tag>/install.sh | bash -s -- -r <tag> -y`
+> Pin a specific release: `curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/<tag>/install.sh | bash -s -- -r <tag>` (also supports `--no-modify-path` to skip shell RC edits; `-y` remains supported).
 
 **Option B: Clone and install locally**
 
@@ -37,7 +37,7 @@ bash scripts/setup.sh -y
 
 ### 3. Verify
 
-Open a new shell (or `source ~/.bashrc`), then run:
+Open a new shell (or run `exec $SHELL`), then run:
 
 ```sh
 dsh --version
@@ -78,7 +78,7 @@ Installation touches three places and never modifies `~/.dsh/`:
 
 - `~/.local/opt/dsh-termux/`: self-contained runtime (`bin/`, `node/`, `app/`, `lib/`, `scripts/`, `patches/`)
 - `~/.local/bin/dsh`: command symlink
-- `~/.bashrc`: one `PATH` line tagged `# dsh-termux`
+- Detected shell RC (`~/.bashrc`, `~/.zshrc`, `~/.config/fish/config.fish`, or `~/.profile`): a `# dsh-termux` tagged conditional `PATH` guard (only prepends `~/.local/bin` at runtime when not already on `PATH`)
 
 To uninstall:
 
@@ -89,7 +89,7 @@ rm -rf ~/.local/opt/dsh-termux
 # rm -rf ~/.dsh
 ```
 
-Then remove the `# dsh-termux` line from `~/.bashrc`.
+Then remove the `# dsh-termux` conditional `PATH` block from your shell RC file.
 
 ## FAQ
 

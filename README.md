@@ -22,10 +22,10 @@ pkg install glibc glibc-runner
 **方式 A：从 GitHub Release 一键安装（推荐）**
 
 ```sh
-curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash -s -- -y
+curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash
 ```
 
-> 安装指定版本：`curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/<tag>/install.sh | bash -s -- -r <tag> -y`
+> 安装指定版本：`curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/<tag>/install.sh | bash -s -- -r <tag>`（也支持 `--no-modify-path` 跳过 Shell RC 写入，`-y` 参数保持兼容）
 
 **方式 B：克隆仓库本地安装**
 
@@ -37,7 +37,7 @@ bash scripts/setup.sh -y
 
 ### 3. 启动验证
 
-重开终端（或执行 `source ~/.bashrc`）后运行：
+重开终端（或执行 `exec $SHELL`）后运行：
 
 ```sh
 dsh --version
@@ -78,7 +78,7 @@ dsh update check        # 查看本地与远程版本状态（只读）
 
 - `~/.local/opt/dsh-termux/`：自包含运行时（`bin/`、`node/`、`app/`、`lib/`、`scripts/`、`patches/`）
 - `~/.local/bin/dsh`：命令软链接
-- `~/.bashrc`：末尾一行带 `# dsh-termux` 标记的 `PATH`
+- 当前 Shell 配置文件（`~/.bashrc`、`~/.zshrc`、`~/.config/fish/config.fish` 或 `~/.profile`）：末尾一段带 `# dsh-termux` 标记的条件 `PATH` 判断块（仅当 `~/.local/bin` 不在 `PATH` 中时才追加，避免重复）
 
 卸载命令：
 
@@ -89,7 +89,7 @@ rm -rf ~/.local/opt/dsh-termux
 # rm -rf ~/.dsh
 ```
 
-随后手动删除 `~/.bashrc` 中带 `# dsh-termux` 标记的 `PATH` 行即可。
+随后手动删除对应 Shell 配置文件中带 `# dsh-termux` 标记的 `PATH` 判断块即可。
 
 ## 常见问题
 

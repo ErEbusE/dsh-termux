@@ -2,35 +2,162 @@
 # install.sh — install the dsh-termux runtime on Termux (arm64).
 #
 # Self-contained release installer:
-#   curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash -s -- -y
+#   curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash
 set -euo pipefail
 
 REPO="${DSH_REPO:-ErEbusE/dsh-termux}"
 RELEASE="${DSH_RELEASE:-latest}"
 DSH_ASSUME_YES=0
+NO_MODIFY_PATH="${DSH_NO_MODIFY_PATH:-0}"
 PKG=""
 PREFIX="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
+PIPE_MODE=0
+
+# --- Adaptive terminal styling (DeepSeek Harness palette) --------------------
+USE_COLOR=0
+USE_TRUECOLOR=0
+if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ] && { [ -t 1 ] || [ -t 2 ]; }; then
+  USE_COLOR=1
+  case "${COLORTERM:-}:${TERM:-}" in
+    *truecolor*|*24bit*|*direct*) USE_TRUECOLOR=1 ;;
+  esac
+fi
+
+DS_BLUE_500="" DS_BLUE_450="" DS_BLUE_300="" DS_ICE=""
+DS_TEXT="" DS_SUB="" DS_MUTED="" DS_DIM=""
+DS_GREEN="" DS_AMBER="" DS_RED="" BOLD="" NC=""
+
+if [ "$USE_COLOR" = "1" ]; then
+  BOLD=$'\033[1m'
+  NC=$'\033[0m'
+  if [ "$USE_TRUECOLOR" = "1" ]; then
+    # DeepSeek Harness official website tokens (deepseek.com/harness)
+    DS_BLUE_500=$'\033[38;2;57;100;254m'    # #3964fe
+    DS_BLUE_450=$'\033[38;2;86;134;254m'    # #5686fe
+    DS_BLUE_300=$'\033[38;2;122;170;255m'   # #7aaaff
+    DS_ICE=$'\033[38;2;183;200;254m'        # #b7c8fe
+    DS_TEXT=$'\033[38;2;249;250;251m'       # #f9fafb
+    DS_SUB=$'\033[38;2;207;211;214m'        # #cfd3d6
+    DS_MUTED=$'\033[38;2;129;133;140m'      # #81858c
+    DS_DIM=$'\033[38;2;97;102;107m'         # #61666b
+    DS_GREEN=$'\033[38;2;65;201;119m'       # #41c977
+    DS_AMBER=$'\033[38;2;221;134;41m'       # #dd8629
+    DS_RED=$'\033[38;2;250;66;62m'          # #fa423e
+  elif [[ "${TERM:-}" == *256color* ]]; then
+    DS_BLUE_500=$'\033[38;5;63m'
+    DS_BLUE_450=$'\033[38;5;69m'
+    DS_BLUE_300=$'\033[38;5;111m'
+    DS_ICE=$'\033[38;5;153m'
+    DS_TEXT=$'\033[1;37m'
+    DS_SUB=$'\033[38;5;252m'
+    DS_MUTED=$'\033[38;5;244m'
+    DS_DIM=$'\033[38;5;240m'
+    DS_GREEN=$'\033[38;5;78m'
+    DS_AMBER=$'\033[38;5;214m'
+    DS_RED=$'\033[38;5;203m'
+  else
+    DS_BLUE_500=$'\033[0;34m'
+    DS_BLUE_450=$'\033[1;34m'
+    DS_BLUE_300=$'\033[0;36m'
+    DS_ICE=$'\033[1;36m'
+    DS_TEXT=$'\033[1;37m'
+    DS_SUB=$'\033[0;37m'
+    DS_MUTED=$'\033[0;2m'
+    DS_DIM=$'\033[0;2m'
+    DS_GREEN=$'\033[0;32m'
+    DS_AMBER=$'\033[0;33m'
+    DS_RED=$'\033[0;31m'
+  fi
+fi
+
+TERM_COLS="${COLUMNS:-}"
+if [ -z "$TERM_COLS" ] && command -v tput >/dev/null 2>&1; then
+  TERM_COLS="$(tput cols 2>/dev/null || true)"
+fi
+if ! [[ "${TERM_COLS:-}" =~ ^[0-9]+$ ]] || [ "$TERM_COLS" -lt 20 ]; then
+  TERM_COLS=60
+fi
+
+RULE_WIDTH=$(( TERM_COLS - 4 ))
+[ "$RULE_WIDTH" -lt 36 ] && RULE_WIDTH=36
+[ "$RULE_WIDTH" -gt 52 ] && RULE_WIDTH=52
+
+RULE_POOL="────────────────────────────────────────────────────────────"
+BAR_FULL="■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■■"
+BAR_EMPTY="････････････････････････････････････････"
+
+ui_rule() {
+  printf '  %s%s%s\n' "$DS_DIM" "${RULE_POOL:0:RULE_WIDTH}" "$NC"
+}
+
+ui_header() {
+  printf '\n'
+  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %sTermux Installer%s\n' \
+    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$NC"
+  printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
+  ui_rule
+}
+
+ui_step() {
+  printf '  %s▸%s  %s%-11s%s %s%s%s\n' \
+    "$DS_BLUE_450" "$NC" "$DS_SUB" "$1" "$NC" "$DS_TEXT" "$2" "$NC"
+}
+
+ui_ok() {
+  printf '  %s✓%s  %s%-11s%s %s%s%s\n' \
+    "$DS_GREEN" "$NC" "$DS_SUB" "$1" "$NC" "$DS_TEXT" "$2" "$NC"
+}
+
+ui_info() {
+  printf '  %s·%s  %s%-11s%s %s%s%s\n' \
+    "$DS_BLUE_300" "$NC" "$DS_MUTED" "$1" "$NC" "$DS_SUB" "$2" "$NC"
+}
+
+ui_warn() {
+  printf '  %s!%s  %s%-11s%s %s%s%s\n' \
+    "$DS_AMBER" "$NC" "$DS_AMBER" "$1" "$NC" "$DS_SUB" "$2" "$NC" >&2
+}
+
+ui_err() {
+  printf '  %s✕%s  %s%s%s\n' "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" >&2
+}
+
+ui_pretty_path() {
+  local p="${1:-}" home="${HOME:-}"
+  while [ "${#home}" -gt 1 ] && [[ "$home" == */ ]]; do
+    home="${home%/}"
+  done
+  if [ -n "$home" ] && [ "$p" = "$home" ]; then
+    printf '~'
+  elif [ -n "$home" ] && [[ "$p" == "$home/"* ]]; then
+    printf '%s/%s' "~" "${p#"$home/"}"
+  else
+    printf '%s' "$p"
+  fi
+}
 
 usage() {
   cat <<'EOF'
-install.sh — install the dsh-termux runtime on Termux (arm64).
+dsh-termux installer — DeepSeek Harness runtime for Termux (Android arm64)
 
 Usage:
   bash install.sh [options]
 
 Options:
-  -y, --yes            auto-accept prompts (required when piping curl | bash)
+  -y, --yes            auto-accept prompts (automatic when piped via curl | bash)
   -r, --release TAG    GitHub release tag to install (default: latest; or $DSH_RELEASE)
   -p, --package FILE   install from a local runtime tarball (offline)
   --prefix DIR         runtime directory (default: ~/.local/opt/dsh-termux)
   --bin DIR            symlink directory for `dsh` (default: ~/.local/bin)
+  --no-modify-path     do not modify shell config files (.bashrc, .zshrc, config.fish)
   -h, --help           show this help
 
 Examples:
-  curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash -s -- -y
-  bash install.sh -r v2.0.0 -y
+  curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash
+  curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/v2.0.3/install.sh | bash -s -- -r v2.0.3
   bash install.sh -p ./dsh-termux-runtime.tar.gz -y
+  bash install.sh --no-modify-path
 EOF
 }
 
@@ -38,33 +165,202 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) DSH_ASSUME_YES=1 ;;
     -r|--release)
-      [ $# -ge 2 ] || { echo "install.sh: -r/--release needs a tag" >&2; exit 2; }
+      [ $# -ge 2 ] || { ui_err "install.sh: -r/--release needs a tag"; exit 2; }
       RELEASE="$2"; shift ;;
     -p|--package)
-      [ $# -ge 2 ] || { echo "install.sh: -p/--package needs a file path" >&2; exit 2; }
+      [ $# -ge 2 ] || { ui_err "install.sh: -p/--package needs a file path"; exit 2; }
       PKG="$2"; shift ;;
     --prefix)
-      [ $# -ge 2 ] || { echo "install.sh: --prefix needs a directory" >&2; exit 2; }
+      [ $# -ge 2 ] || { ui_err "install.sh: --prefix needs a directory"; exit 2; }
       PREFIX="$2"; shift ;;
     --bin)
-      [ $# -ge 2 ] || { echo "install.sh: --bin needs a directory" >&2; exit 2; }
+      [ $# -ge 2 ] || { ui_err "install.sh: --bin needs a directory"; exit 2; }
       BIN_DIR="$2"; shift ;;
-    -h|--help) usage; exit 0 ;;
-    *) echo "install.sh: unknown option: $1" >&2; usage >&2; exit 1 ;;
+    --no-modify-path)
+      NO_MODIFY_PATH=1 ;;
+    -h|--help)
+      usage; exit 0 ;;
+    *)
+      ui_err "install.sh: unknown option: $1"
+      usage >&2
+      exit 1 ;;
   esac
   shift
 done
 
-# --- Preflight ---------------------------------------------------------------
-ARCH="$(uname -m)"
-if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
-  echo "!! Only arm64/aarch64 devices are supported (detected: $ARCH)." >&2
-  exit 1
+if [ ! -t 0 ] && [ "$DSH_ASSUME_YES" != "1" ]; then
+  DSH_ASSUME_YES=1
+  PIPE_MODE=1
 fi
 
-if [ ! -t 0 ] && [ "$DSH_ASSUME_YES" != "1" ]; then
-  echo "!! Pipe mode requires -y:" >&2
-  echo "   curl -fsSL https://github.com/$REPO/releases/latest/download/install.sh | bash -s -- -y" >&2
+# --- Unified temp workspace & cursor cleanup ---------------------------------
+WORK_DIR=""
+DOWNLOAD_CURL_PID=""
+CURSOR_HIDDEN=0
+
+cleanup() {
+  if [ -n "${DOWNLOAD_CURL_PID:-}" ]; then
+    kill "$DOWNLOAD_CURL_PID" 2>/dev/null || true
+    wait "$DOWNLOAD_CURL_PID" 2>/dev/null || true
+    DOWNLOAD_CURL_PID=""
+  fi
+  if [ "$CURSOR_HIDDEN" = "1" ]; then
+    { printf '\033[?25h' >&4; exec 4>&-; } 2>/dev/null || true
+    CURSOR_HIDDEN=0
+  fi
+  if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
+    rm -rf "$WORK_DIR"
+    WORK_DIR=""
+  fi
+}
+trap 'cleanup' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# --- Download progress helpers -----------------------------------------------
+file_size_bytes() {
+  local sz=""
+  sz="$(stat -c '%s' "$1" 2>/dev/null || true)"
+  if ! [[ "$sz" =~ ^[0-9]+$ ]]; then
+    sz="$(wc -c < "$1" 2>/dev/null | tr -dc '0-9' || true)"
+  fi
+  printf '%s' "${sz:-0}"
+}
+
+fmt_mb() {
+  local b="${1:-0}"
+  printf '%d.%d' "$(( b / 1048576 ))" "$(( (b % 1048576) * 10 / 1048576 ))"
+}
+
+print_progress() {
+  local bytes="$1" length="$2"
+  [ "$length" -gt 0 ] || return 0
+
+  local width=$(( TERM_COLS - 26 ))
+  [ "$width" -lt 16 ] && width=16
+  [ "$width" -gt 36 ] && width=36
+
+  local percent=$(( bytes * 100 / length ))
+  [ "$percent" -gt 100 ] && percent=100
+  local on=$(( percent * width / 100 ))
+  local off=$(( width - on ))
+
+  local bar=""
+  if [ "$USE_TRUECOLOR" = "1" ] && [ "$on" -gt 0 ]; then
+    local b1=$(( width / 3 ))
+    local b2=$(( width * 2 / 3 ))
+    local main_on="$on" has_tip=0
+    if [ "$on" -lt "$width" ]; then
+      main_on=$(( on - 1 ))
+      has_tip=1
+    fi
+    local n1=0 n2=0 n3=0
+    if [ "$main_on" -gt 0 ]; then
+      n1="$main_on"
+      [ "$n1" -gt "$b1" ] && n1="$b1"
+      if [ "$main_on" -gt "$b1" ]; then
+        n2=$(( main_on - b1 ))
+        local max2=$(( b2 - b1 ))
+        [ "$n2" -gt "$max2" ] && n2="$max2"
+      fi
+      if [ "$main_on" -gt "$b2" ]; then
+        n3=$(( main_on - b2 ))
+      fi
+    fi
+    [ "$n1" -gt 0 ] && bar+="${DS_BLUE_500}${BAR_FULL:0:n1}"
+    [ "$n2" -gt 0 ] && bar+="${DS_BLUE_450}${BAR_FULL:0:n2}"
+    [ "$n3" -gt 0 ] && bar+="${DS_BLUE_300}${BAR_FULL:0:n3}"
+    [ "$has_tip" -eq 1 ] && bar+="${DS_ICE}■"
+  elif [ "$on" -gt 0 ]; then
+    bar="${DS_BLUE_450}${BAR_FULL:0:on}"
+  fi
+  [ "$off" -gt 0 ] && bar+="${DS_DIM}${BAR_EMPTY:0:off}"
+
+  local cur_mb tot_mb
+  cur_mb="$(fmt_mb "$bytes")"
+  tot_mb="$(fmt_mb "$length")"
+  printf '\r     %s%s  %s%3d%%%s  %s%s/%s MB%s\033[K' \
+    "$bar" "$NC" "$DS_TEXT" "$percent" "$NC" "$DS_MUTED" "$cur_mb" "$tot_mb" "$NC" >&4
+}
+
+print_spinner() {
+  local idx="$1" bytes="$2"
+  local frames=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+  local glyph="${frames[idx % 10]}"
+  if [ "$bytes" -gt 0 ]; then
+    local cur_mb
+    cur_mb="$(fmt_mb "$bytes")"
+    printf '\r     %s%s%s  %sDownloading... %s MB%s\033[K' \
+      "$DS_BLUE_450" "$glyph" "$NC" "$DS_MUTED" "$cur_mb" "$NC" >&4
+  else
+    printf '\r     %s%s%s  %sConnecting to GitHub Releases...%s\033[K' \
+      "$DS_BLUE_450" "$glyph" "$NC" "$DS_MUTED" "$NC" >&4
+  fi
+}
+
+download_with_progress() {
+  local url="$1" output="$2"
+  local headers="${output}.headers"
+  local errfile="${output}.err"
+  : > "$headers"
+  : > "$errfile"
+
+  exec 4>&2
+  printf '\033[?25l' >&4
+  CURSOR_HIDDEN=1
+
+  curl -fsL --retry 3 --retry-delay 2 --connect-timeout 15 \
+    -D "$headers" "$url" > "$output" 2>"$errfile" &
+  DOWNLOAD_CURL_PID=$!
+
+  local length=0 bytes=0 tick=0
+  while kill -0 "$DOWNLOAD_CURL_PID" 2>/dev/null; do
+    length="$(grep -i '^content-length:' "$headers" 2>/dev/null | tail -n 1 | tr -dc '0-9' || true)"
+    [ -n "$length" ] || length=0
+    if [ -f "$output" ]; then
+      bytes="$(file_size_bytes "$output")"
+    else
+      bytes=0
+    fi
+    if [ "$length" -gt 0 ]; then
+      print_progress "$bytes" "$length"
+    else
+      print_spinner "$tick" "$bytes"
+      tick=$(( tick + 1 ))
+    fi
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+
+  local ret=0
+  wait "$DOWNLOAD_CURL_PID" || ret=$?
+  DOWNLOAD_CURL_PID=""
+
+  if [ "$ret" -eq 0 ]; then
+    bytes="$(file_size_bytes "$output")"
+    if [ "$bytes" -gt 0 ]; then
+      print_progress "$bytes" "$bytes"
+    fi
+    printf '\n' >&4
+  else
+    printf '\r\033[K' >&4
+  fi
+
+  printf '\033[?25h' >&4
+  exec 4>&-
+  CURSOR_HIDDEN=0
+
+  if [ "$ret" -ne 0 ] && [ -s "$errfile" ]; then
+    ui_err "$(head -n 1 "$errfile")"
+  fi
+  return "$ret"
+}
+
+# --- Opening header & Preflight ----------------------------------------------
+ui_header
+
+ARCH="$(uname -m)"
+if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
+  ui_err "Only arm64/aarch64 devices are supported (detected: $ARCH)."
   exit 1
 fi
 
@@ -72,20 +368,45 @@ missing_tools=()
 command -v grun >/dev/null 2>&1 || missing_tools+=("glibc-runner")
 command -v patchelf >/dev/null 2>&1 || missing_tools+=("patchelf")
 command -v tar >/dev/null 2>&1 || missing_tools+=("tar")
+if [ -z "$PKG" ]; then
+  command -v curl >/dev/null 2>&1 || missing_tools+=("curl")
+fi
 if [ "${#missing_tools[@]}" -gt 0 ]; then
-  echo "!! Missing required Termux tools: ${missing_tools[*]}" >&2
-  echo "   Install with:  pkg install glibc-repo && pkg install glibc glibc-runner" >&2
+  ui_err "Missing required Termux tools: ${missing_tools[*]}"
+  printf '     %sInstall with:%s  pkg install glibc-repo && pkg install glibc glibc-runner\n' \
+    "$DS_MUTED" "$NC" >&2
   exit 1
 fi
 
-# --- Resolve tarball (explicit -p only, never hijack $PWD) -------------------
-DOWNLOADED=""
-cleanup() {
-  if [ -n "$DOWNLOADED" ] && [ -f "$DOWNLOADED" ]; then
-    rm -f "$DOWNLOADED"
+ui_ok "Preflight" "arm64 · glibc-runner · patchelf · tar"
+
+if [ "$PIPE_MODE" = "1" ]; then
+  ui_info "Mode" "pipe install (auto-accept enabled)"
+fi
+
+if [ -f "$PREFIX/VERSION" ]; then
+  INSTALLED_PROJ_VER="$(tr -d '[:space:]' < "$PREFIX/VERSION" 2>/dev/null || true)"
+  INSTALLED_DSH_VER=""
+  if [ -f "$PREFIX/app/node_modules/@deepseek-ai/dsh/package.json" ]; then
+    INSTALLED_DSH_VER="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+      "$PREFIX/app/node_modules/@deepseek-ai/dsh/package.json" 2>/dev/null | head -n 1 || true)"
   fi
-}
-trap cleanup EXIT
+  if [ -n "$INSTALLED_PROJ_VER" ]; then
+    ui_info "Installed" "v${INSTALLED_PROJ_VER}${INSTALLED_DSH_VER:+ (dsh ${INSTALLED_DSH_VER})}"
+  fi
+fi
+
+if [ -n "$PKG" ]; then
+  ui_info "Target" "local tarball -> $(ui_pretty_path "$PREFIX")"
+else
+  ui_info "Target" "$RELEASE -> $(ui_pretty_path "$PREFIX")"
+fi
+ui_info "Bin dir" "$(ui_pretty_path "$BIN_DIR")"
+
+# --- Resolve tarball (explicit -p only, never hijack $PWD) -------------------
+DL_BASE="${TMPDIR:-$HOME/.cache/dsh-termux}"
+mkdir -p "$DL_BASE"
+WORK_DIR="$(mktemp -d "$DL_BASE/dsh-install.XXXXXXXX")"
 
 if [ -z "$PKG" ]; then
   ASSET="dsh-termux-runtime.tar.gz"
@@ -94,44 +415,72 @@ if [ -z "$PKG" ]; then
   else
     URL="https://github.com/$REPO/releases/download/$RELEASE/$ASSET"
   fi
-  echo "==> Downloading $ASSET ($RELEASE) ..."
-  echo "    $URL"
-  DL_DIR="${TMPDIR:-$HOME/.cache/dsh-termux}"
-  mkdir -p "$DL_DIR"
-  DOWNLOADED="$(mktemp "$DL_DIR/runtime.XXXXXXXX.tar.gz")"
-  if ! curl -fL --retry 3 --retry-delay 2 -o "$DOWNLOADED" "$URL"; then
-    echo "!! Download failed. Check network or tag '$RELEASE', or pass -p <tarball>." >&2
-    exit 1
+  DOWNLOADED="$WORK_DIR/$ASSET"
+  ui_step "Download" "$ASSET ($RELEASE)"
+
+  if [ -t 2 ] && [ "${TERM:-}" != "dumb" ]; then
+    if ! download_with_progress "$URL" "$DOWNLOADED"; then
+      ui_err "Download failed. Check network or tag '$RELEASE', or pass -p <tarball>."
+      exit 1
+    fi
+  else
+    if ! curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -sS -o "$DOWNLOADED" "$URL"; then
+      ui_err "Download failed. Check network or tag '$RELEASE', or pass -p <tarball>."
+      exit 1
+    fi
   fi
+
+  FINAL_BYTES="$(file_size_bytes "$DOWNLOADED")"
+  ui_ok "Downloaded" "$ASSET ($(fmt_mb "$FINAL_BYTES") MB)"
   PKG="$DOWNLOADED"
 fi
 
 if [ ! -f "$PKG" ]; then
-  echo "!! Runtime tarball not found: $PKG" >&2
+  ui_err "Runtime tarball not found: $PKG"
   exit 1
 fi
 PKG="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
 
-echo "==> dsh-termux installer"
-echo "    tarball : $PKG"
-echo "    prefix  : $PREFIX"
-echo "    bin dir : $BIN_DIR"
+# --- Validate tarball before touching $PREFIX --------------------------------
+TAR_LIST="$WORK_DIR/tar.list"
+if ! tar -tzf "$PKG" > "$TAR_LIST" 2>/dev/null; then
+  ui_err "Invalid or corrupted runtime tarball: $PKG"
+  exit 1
+fi
+for req in "lib/common.sh" "node/bin/node" "app/node_modules/@deepseek-ai/dsh/lib/bin.js"; do
+  if ! grep -Eq "^(\./)?${req}$" "$TAR_LIST"; then
+    ui_err "Runtime tarball is missing required entry: $req"
+    exit 1
+  fi
+done
 
 # --- Extract shared helpers first (single source of truth in lib/common.sh) --
+HAD_PREFIX=0
+HAD_COMMON=0
+[ -d "$PREFIX" ] && HAD_PREFIX=1
+if [ -f "$PREFIX/lib/common.sh" ]; then
+  HAD_COMMON=1
+  cp "$PREFIX/lib/common.sh" "$WORK_DIR/common.sh.bak"
+fi
+
 mkdir -p "$PREFIX"
 tar -xzf "$PKG" -C "$PREFIX" lib/common.sh
 # shellcheck source=../lib/common.sh
 source "$PREFIX/lib/common.sh"
 
 if ! ask_yes_no "Install dsh-termux into $PREFIX?"; then
-  rm -rf "${PREFIX:?}/lib"
-  rmdir "$PREFIX" 2>/dev/null || true
-  echo "Aborted."
+  if [ "$HAD_COMMON" = "1" ]; then
+    cp "$WORK_DIR/common.sh.bak" "$PREFIX/lib/common.sh"
+  elif [ "$HAD_PREFIX" = "0" ]; then
+    rm -rf "${PREFIX:?}/lib"
+    rmdir "$PREFIX" 2>/dev/null || true
+  fi
+  ui_info "Status" "Aborted by user."
   exit 1
 fi
 
-echo "==> Extracting runtime into $PREFIX ..."
-tar -tzf "$PKG" | sed 's|^\./||' | cut -d/ -f1 | sort -u \
+ui_step "Extract" "Unpacking runtime into $(ui_pretty_path "$PREFIX") ..."
+sed 's|^\./||' "$TAR_LIST" | cut -d/ -f1 | sort -u \
   | while read -r member; do
       case "$member" in
         ""|"."|".."|/*|../*|*/../*) continue ;;
@@ -139,63 +488,138 @@ tar -tzf "$PKG" | sed 's|^\./||' | cut -d/ -f1 | sort -u \
       rm -rf "${PREFIX:?}/$member"
     done
 tar -xzf "$PKG" -C "$PREFIX"
+ui_ok "Extracted" "$(ui_pretty_path "$PREFIX")"
 
 NODE_BIN="$PREFIX/node/bin/node"
 APP_DIR="$PREFIX/app"
 DSH_BIN="$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
-[ -x "$NODE_BIN" ] || { echo "!! Missing node binary: $NODE_BIN" >&2; exit 1; }
-[ -f "$DSH_BIN" ]  || { echo "!! Missing dsh entry: $DSH_BIN" >&2; exit 1; }
+[ -x "$NODE_BIN" ] || { ui_err "Missing node binary: $NODE_BIN"; exit 1; }
+[ -f "$DSH_BIN" ]  || { ui_err "Missing dsh entry: $DSH_BIN"; exit 1; }
 
 # --- Configure direct-exec ELF interpreters + launcher -----------------------
+ui_step "Runtime" "Configuring glibc direct-exec & launcher..."
 configure_glibc_node "$NODE_BIN"
 configure_glibc_app_binaries "$APP_DIR"
 
 WRAPPER="$PREFIX/bin/dsh"
 write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$PREFIX/scripts/update.sh"
-echo "    Launcher : $WRAPPER"
-echo "    Opener   : $PREFIX/bin/dsh-open"
+ui_ok "Launcher" "$(ui_pretty_path "$WRAPPER") (+ dsh-open)"
 
-# --- Symlink + PATH ----------------------------------------------------------
+# --- Symlink -----------------------------------------------------------------
 mkdir -p "$BIN_DIR"
 LINK="$BIN_DIR/dsh"
 SKIP_LINK=0
-if [ -e "$LINK" ] || [ -L "$LINK" ]; then
-  if ! ask_yes_no "Replace existing $LINK?"; then
-    echo "    Skipped symlink; run directly via '$WRAPPER'."
-    SKIP_LINK=1
-  fi
-fi
-if [ "$SKIP_LINK" != "1" ]; then
+if [ -L "$LINK" ] && [ "$(readlink "$LINK" 2>/dev/null || true)" = "$WRAPPER" ]; then
   ln -sf "$WRAPPER" "$LINK"
-  echo "    Symlink  : $LINK -> $WRAPPER"
-fi
-
-BASHRC="$HOME/.bashrc"
-TAG="# dsh-termux"
-if ! grep -qF "$TAG" "$BASHRC" 2>/dev/null; then
-  if ask_yes_no "Add '$BIN_DIR' to PATH in ~/.bashrc (tagged $TAG)?"; then
-    printf '\n%s\nexport PATH="%s:$PATH"\n' "$TAG" "$BIN_DIR" >> "$BASHRC"
-    echo "    PATH     : added $BIN_DIR to ~/.bashrc"
+  ui_ok "Symlink" "$(ui_pretty_path "$LINK") -> $(ui_pretty_path "$WRAPPER")"
+else
+  if [ -e "$LINK" ] || [ -L "$LINK" ]; then
+    if [ -L "$LINK" ] && [ "$DSH_ASSUME_YES" = "1" ]; then
+      ui_info "Symlink" "replacing existing link -> $(readlink "$LINK" 2>/dev/null || true)"
+    fi
+    if ! ask_yes_no "Replace existing $LINK?"; then
+      ui_info "Symlink" "skipped (run '$(ui_pretty_path "$WRAPPER")' directly)"
+      SKIP_LINK=1
+    fi
+  fi
+  if [ "$SKIP_LINK" != "1" ]; then
+    ln -sf "$WRAPPER" "$LINK"
+    ui_ok "Symlink" "$(ui_pretty_path "$LINK") -> $(ui_pretty_path "$WRAPPER")"
   fi
 fi
 
-# --- Self-check & summary ----------------------------------------------------
+# --- Conditional Shell PATH guard --------------------------------------------
+PATH_ADDED=0
+RC_DISPLAY="$(ui_pretty_path "$HOME/.bashrc")"
+if [ "$NO_MODIFY_PATH" = "1" ]; then
+  ui_info "Shell PATH" "skipped (--no-modify-path)"
+elif declare -F dsh_ensure_path_in_rc >/dev/null 2>&1; then
+  IFS=$'\t' read -r SHELL_KIND RC_FILE < <(dsh_detect_shell_rc)
+  RC_DISPLAY="$(dsh_display_path "$RC_FILE")"
+  if [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
+    ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
+  elif ask_yes_no "Add '$BIN_DIR' to PATH in $RC_DISPLAY (tagged # dsh-termux)?"; then
+    if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
+      if [ "${DSH_PATH_STATUS:-}" = "added" ]; then
+        PATH_ADDED=1
+        ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
+      else
+        ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
+      fi
+    else
+      ui_warn "Shell PATH" "could not write $RC_DISPLAY — add manually:"
+      while IFS= read -r snippet_line; do
+        printf '     %s%s%s\n' "$DS_MUTED" "$snippet_line" "$NC" >&2
+      done < <(dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR")
+    fi
+  else
+    ui_info "Shell PATH" "skipped (run '$(ui_pretty_path "$WRAPPER")' directly)"
+  fi
+else
+  # Backward-compatibility fallback when installing older pre-2.0.4 tarballs
+  # whose bundled lib/common.sh predates dsh_ensure_path_in_rc.
+  BASHRC="$HOME/.bashrc"
+  TAG="# dsh-termux"
+  if [ -f "$BASHRC" ] && grep -qF "$TAG" "$BASHRC" 2>/dev/null; then
+    ui_ok "Shell PATH" "already configured in ~/.bashrc ($TAG)"
+  elif ask_yes_no "Add '$BIN_DIR' to PATH in ~/.bashrc (tagged $TAG)?"; then
+    # shellcheck disable=SC2016
+    printf '\n%s\ncase ":$PATH:" in\n  *":%s:"*) ;;\n  *) export PATH="%s:$PATH" ;;\nesac\n' \
+      "$TAG" "$BIN_DIR" "$BIN_DIR" >> "$BASHRC"
+    PATH_ADDED=1
+    ui_ok "Shell PATH" "added conditional guard to ~/.bashrc"
+  fi
+fi
+
+# --- Self-check & Completion screen ------------------------------------------
 PROJ_VER="$(tr -d '[:space:]' < "$PREFIX/VERSION" 2>/dev/null || echo unknown)"
 NODE_VER="$(run_glibc_node "$NODE_BIN" --version 2>/dev/null | tr -d '\r' || echo unknown)"
 DSH_VER="$(bash "$WRAPPER" --version 2>/dev/null | tr -d '\r' || echo unknown)"
 
-echo
-echo "==> Install complete."
-echo "    dsh-termux : v${PROJ_VER}"
-echo "    Node.js    : ${NODE_VER}"
-echo "    dsh        : ${DSH_VER}"
-LEGACY_PREFIX="$HOME/.local/opt/dsh-termux-runtime"
-if [ -d "$LEGACY_PREFIX" ] && [ "$PREFIX" != "$LEGACY_PREFIX" ]; then
-  echo "    Note       : legacy runtime found at $LEGACY_PREFIX"
-  echo "                 remove after verifying:  rm -rf $LEGACY_PREFIX"
-fi
-echo
-echo "    Open a new shell (or run 'source ~/.bashrc'), then:"
-echo "      dsh --version"
-echo "      dsh web --port 3080"
+print_completion() {
+  printf '\n'
+  ui_rule
+  printf '\n'
+  if [ "$TERM_COLS" -ge 50 ]; then
+    printf '  %s   ▄      ▄   %s  %s│%s  %s%sDeepSeek Harness%s  %sv%s%s\n' \
+      "$DS_BLUE_500" "$NC" "$DS_DIM" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$PROJ_VER" "$NC"
+    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s  %s│%s  %sdsh %s%s %s·%s %sNode %s%s\n' \
+      "$DS_BLUE_450" "$NC" "$DS_DIM" "$NC" "$DS_SUB" "$DSH_VER" "$NC" "$DS_DIM" "$NC" "$DS_SUB" "$NODE_VER" "$NC"
+    printf '  %s█░░█ ▀▀▀█ █░░█%s  %s│%s  %sTermux · Android arm64 (glibc)%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
+    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s  %s│%s  %sAgent = Model + Harness%s\n' \
+      "$DS_ICE" "$NC" "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
+  else
+    printf '  %s   ▄      ▄   %s\n' "$DS_BLUE_500" "$NC"
+    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s\n' "$DS_BLUE_450" "$NC"
+    printf '  %s█░░█ ▀▀▀█ █░░█%s\n' "$DS_BLUE_300" "$NC"
+    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s\n' "$DS_ICE" "$NC"
+    printf '\n'
+    printf '  %s%sDeepSeek Harness%s  %sv%s%s\n' "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$PROJ_VER" "$NC"
+    printf '  %sdsh %s · Node %s%s\n' "$DS_SUB" "$DSH_VER" "$NODE_VER" "$NC"
+    printf '  %sAgent = Model + Harness%s\n' "$DS_MUTED" "$NC"
+  fi
+  printf '\n'
+
+  local legacy_prefix="$HOME/.local/opt/dsh-termux-runtime"
+  if [ -d "$legacy_prefix" ] && [ "$PREFIX" != "$legacy_prefix" ]; then
+    printf '  %s!%s  %sLegacy runtime found at %s%s\n' \
+      "$DS_AMBER" "$NC" "$DS_SUB" "$(ui_pretty_path "$legacy_prefix")" "$NC"
+    printf '     %sRemove after verifying: rm -rf %s%s\n\n' "$DS_MUTED" "$legacy_prefix" "$NC"
+  fi
+
+  printf '  %sTo start:%s\n\n' "$DS_MUTED" "$NC"
+  if [ "$PATH_ADDED" = "1" ] || [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
+    printf '    %sexec $SHELL%s            %s# reload PATH (or: source %s)%s\n' \
+      "$DS_TEXT" "$NC" "$DS_MUTED" "$RC_DISPLAY" "$NC"
+  fi
+  printf '    %sdsh --version%s          %s# verify installation%s\n' "$DS_TEXT" "$NC" "$DS_MUTED" "$NC"
+  printf '    %sdsh web --port 3080%s    %s# launch local Web UI%s\n' "$DS_TEXT" "$NC" "$DS_MUTED" "$NC"
+  printf '    %sdsh update%s             %s# check & update dsh%s\n' "$DS_TEXT" "$NC" "$DS_MUTED" "$NC"
+  printf '\n'
+  printf '  %sTip: keep Termux in foreground for '\''dsh web'\'' browser launch.%s\n' "$DS_MUTED" "$NC"
+  printf '  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+}
+
+print_completion

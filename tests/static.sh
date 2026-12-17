@@ -89,6 +89,10 @@ grep -qF 'configure_glibc_node "$NODE_BIN"' packaging/install.sh \
   || { echo "FAIL: packaging/install.sh does not call configure_glibc_node" >&2; exit 1; }
 grep -qF 'write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN"' packaging/install.sh \
   || { echo "FAIL: packaging/install.sh does not call write_dsh_wrapper" >&2; exit 1; }
+grep -qF 'dsh_ensure_path_in_rc' packaging/install.sh \
+  || { echo "FAIL: packaging/install.sh does not call dsh_ensure_path_in_rc" >&2; exit 1; }
+grep -qF 'dsh_ensure_path_in_rc' scripts/wire-launcher.sh \
+  || { echo "FAIL: scripts/wire-launcher.sh does not call dsh_ensure_path_in_rc" >&2; exit 1; }
 for sig in 'configure_glibc_node()' 'write_dsh_wrapper()' 'write_dsh_opener()' \
            'DSH_OPENER' 'DSH_WRAPPER_HEAD' 'ask_yes_no()' '--set-interpreter'; do
   if grep -qF -- "$sig" packaging/install.sh; then

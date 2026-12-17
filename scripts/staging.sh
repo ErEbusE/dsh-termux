@@ -56,10 +56,11 @@ EOF
 }
 
 write_staging_wrapper() {
-  local wrapper="$1" node_bin="$2" dsh_bin="$3" staging_home="$4"
-  local bin_dir opener
+  local wrapper="$1" node_bin="$2" dsh_bin="$3" staging_home="$4" updater="${5:-}"
+  local bin_dir staging_dir opener
   bin_dir="$(dirname "$wrapper")"
   mkdir -p "$bin_dir"
+  staging_dir="$(cd "$bin_dir/.." && pwd)"
   opener="$(cd "$bin_dir" && pwd)/dsh-open"
   write_dsh_opener "$opener"
 
@@ -75,6 +76,24 @@ DSH_STAGING_HEAD
   printf 'export DSH_HOME="${DSH_HOME:-%s}"\n' "$staging_home" >> "$wrapper"
   printf 'if [ -z "${BROWSER:-}" ] && [ -x "%s" ]; then export BROWSER="%s"; fi\n\n' \
     "$opener" "$opener" >> "$wrapper"
+  if [ -n "$updater" ]; then
+    cat >> "$wrapper" << DSH_STAGING_UPDATE
+if [ "\${1:-}" = "update" ]; then
+  if [ -f "${updater}" ]; then
+    shift
+    export DSH_RUNTIME_DIR="${staging_dir}"
+    export DSH_APP_DIR="${staging_dir}/app"
+    export DSH_SKIP_LAUNCHER_REWRITE=1
+    export DSH_CMD_NAME="${CMD_NAME}"
+    export DSH_WEB_PORT="\${DSH_WEB_PORT:-3180}"
+    exec bash "${updater}" "\$@"
+  fi
+  echo "${CMD_NAME} update: updater script not found at ${updater}" >&2
+  exit 127
+fi
+
+DSH_STAGING_UPDATE
+  fi
   printf 'exec "%s" --expose-internals "%s" "$@"\n' "$node_bin" "$dsh_bin" >> "$wrapper"
   chmod +x "$wrapper"
 }
@@ -164,7 +183,7 @@ cmd_install() {
   cp -R "$BASE_DIR/patches" "$STAGING_DIR/patches"
   cp "$BASE_DIR/VERSION" "$STAGING_DIR/VERSION"
 
-  write_staging_wrapper "$wrapper" "$node_bin" "$dsh_bin" "$STAGING_HOME"
+  write_staging_wrapper "$wrapper" "$node_bin" "$dsh_bin" "$STAGING_HOME" "$STAGING_DIR/scripts/update.sh"
   mkdir -p "$BIN_DIR"
   ln -sf "$wrapper" "$BIN_DIR/$CMD_NAME"
   echo "    Wrapper  : $wrapper"

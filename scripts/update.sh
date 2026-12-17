@@ -46,6 +46,248 @@ REPO="${DSH_REPO:-ErEbusE/dsh-termux}"
 # npm's arborist can OOM at the ~2GB default V8 heap on arm64.
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
 
+# --- Adaptive terminal styling (DeepSeek Harness palette) --------------------
+USE_COLOR=0
+USE_TRUECOLOR=0
+if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ] && { [ -t 1 ] || [ -t 2 ]; }; then
+  USE_COLOR=1
+  case "${COLORTERM:-}:${TERM:-}" in
+    *truecolor*|*24bit*|*direct*) USE_TRUECOLOR=1 ;;
+  esac
+fi
+
+DS_BLUE_500="" DS_BLUE_450="" DS_BLUE_300="" DS_ICE=""
+DS_TEXT="" DS_SUB="" DS_MUTED="" DS_DIM=""
+DS_GREEN="" DS_AMBER="" DS_RED="" BOLD="" NC=""
+
+if [ "$USE_COLOR" = "1" ]; then
+  BOLD=$'\033[1m'
+  NC=$'\033[0m'
+  if [ "$USE_TRUECOLOR" = "1" ]; then
+    DS_BLUE_500=$'\033[38;2;57;100;254m'    # #3964fe
+    DS_BLUE_450=$'\033[38;2;86;134;254m'    # #5686fe
+    DS_BLUE_300=$'\033[38;2;122;170;255m'   # #7aaaff
+    DS_ICE=$'\033[38;2;183;200;254m'        # #b7c8fe
+    DS_TEXT=$'\033[38;2;249;250;251m'       # #f9fafb
+    DS_SUB=$'\033[38;2;207;211;214m'        # #cfd3d6
+    DS_MUTED=$'\033[38;2;129;133;140m'      # #81858c
+    DS_DIM=$'\033[38;2;97;102;107m'         # #61666b
+    DS_GREEN=$'\033[38;2;65;201;119m'       # #41c977
+    DS_AMBER=$'\033[38;2;221;134;41m'       # #dd8629
+    DS_RED=$'\033[38;2;250;66;62m'          # #fa423e
+  elif [[ "${TERM:-}" == *256color* ]]; then
+    DS_BLUE_500=$'\033[38;5;63m'
+    DS_BLUE_450=$'\033[38;5;69m'
+    DS_BLUE_300=$'\033[38;5;111m'
+    DS_ICE=$'\033[38;5;153m'
+    DS_TEXT=$'\033[1;37m'
+    DS_SUB=$'\033[38;5;252m'
+    DS_MUTED=$'\033[38;5;244m'
+    DS_DIM=$'\033[38;5;240m'
+    DS_GREEN=$'\033[38;5;78m'
+    DS_AMBER=$'\033[38;5;214m'
+    DS_RED=$'\033[38;5;203m'
+  else
+    DS_BLUE_500=$'\033[0;34m'
+    DS_BLUE_450=$'\033[1;34m'
+    DS_BLUE_300=$'\033[0;36m'
+    DS_ICE=$'\033[1;36m'
+    DS_TEXT=$'\033[1;37m'
+    DS_SUB=$'\033[0;37m'
+    DS_MUTED=$'\033[0;2m'
+    DS_DIM=$'\033[0;2m'
+    DS_GREEN=$'\033[0;32m'
+    DS_AMBER=$'\033[0;33m'
+    DS_RED=$'\033[0;31m'
+  fi
+fi
+
+TERM_COLS="${COLUMNS:-}"
+if [ -z "$TERM_COLS" ] && command -v tput >/dev/null 2>&1; then
+  TERM_COLS="$(tput cols 2>/dev/null || true)"
+fi
+if ! [[ "${TERM_COLS:-}" =~ ^[0-9]+$ ]] || [ "$TERM_COLS" -lt 20 ]; then
+  TERM_COLS=60
+fi
+
+RULE_WIDTH=$(( TERM_COLS - 4 ))
+[ "$RULE_WIDTH" -lt 36 ] && RULE_WIDTH=36
+[ "$RULE_WIDTH" -gt 52 ] && RULE_WIDTH=52
+
+RULE_POOL="────────────────────────────────────────────────────────────"
+
+ui_rule() {
+  printf '  %s%s%s\n' "$DS_DIM" "${RULE_POOL:0:RULE_WIDTH}" "$NC"
+}
+
+ui_header() {
+  local subtitle="${1:-Updater}"
+  printf '\n'
+  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
+    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
+  printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
+  ui_rule
+}
+
+ui_ok() {
+  printf '  %s✓%s  %s%-11s%s %s%s%s\n' \
+    "$DS_GREEN" "$NC" "$DS_SUB" "$1" "$NC" "$DS_TEXT" "$2" "$NC"
+}
+
+ui_info() {
+  printf '  %s·%s  %s%-11s%s %s%s%s\n' \
+    "$DS_BLUE_300" "$NC" "$DS_MUTED" "$1" "$NC" "$DS_SUB" "$2" "$NC"
+}
+
+ui_warn() {
+  printf '  %s!%s  %s%-11s%s %s%s%s\n' \
+    "$DS_AMBER" "$NC" "$DS_AMBER" "$1" "$NC" "$DS_SUB" "$2" "$NC" >&2
+}
+
+ui_err() {
+  printf '  %s✕%s  %s%s%s\n' "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" >&2
+}
+
+ui_display_path() {
+  if declare -F dsh_display_path >/dev/null 2>&1; then
+    dsh_display_path "$1"
+  else
+    printf '%s' "$1"
+  fi
+}
+
+dump_log_on_error() {
+  local logfile="$1" line
+  [ -s "$logfile" ] || return 0
+  while IFS= read -r line; do
+    case "$line" in
+      *"!!"*|*"npm error"*|*"ERR!"*)
+        printf '     %s%s%s\n' "$DS_RED" "$line" "$NC" >&2 ;;
+      *)
+        printf '     %s%s%s\n' "$DS_MUTED" "$line" "$NC" >&2 ;;
+    esac
+  done < "$logfile"
+}
+
+# --- Unified temp cleanup & Braille spinner runner ---------------------------
+CLEANUP_DIRS=()
+SPINNER_PID=""
+CURSOR_HIDDEN=0
+LAST_ELAPSED=0
+
+make_work_dir() {
+  local var_name="$1" prefix="${2:-update}" tmp_root dir
+  tmp_root="${TMPDIR:-$HOME/.cache/dsh-termux}"
+  mkdir -p "$tmp_root"
+  dir="$(mktemp -d "$tmp_root/dsh-${prefix}.XXXXXXXX")"
+  CLEANUP_DIRS+=("$dir")
+  printf -v "$var_name" '%s' "$dir"
+}
+
+cleanup() {
+  if [ -n "${SPINNER_PID:-}" ]; then
+    kill "$SPINNER_PID" 2>/dev/null || true
+    wait "$SPINNER_PID" 2>/dev/null || true
+    SPINNER_PID=""
+  fi
+  if [ "$CURSOR_HIDDEN" = "1" ]; then
+    { printf '\r\033[K\033[?25h' >&4; exec 4>&-; } 2>/dev/null || true
+    CURSOR_HIDDEN=0
+  fi
+  local d
+  for d in "${CLEANUP_DIRS[@]}"; do
+    [ -n "$d" ] && [ -d "$d" ] && rm -rf "$d"
+  done
+  CLEANUP_DIRS=()
+}
+trap 'cleanup' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+run_with_spinner() {
+  local msg="$1" logfile="$2"
+  shift 2
+  local start_sec=$SECONDS ret=0
+
+  if [ -t 2 ] && [ "${TERM:-}" != "dumb" ]; then
+    exec 4>&2
+    printf '\033[?25l' >&4
+    CURSOR_HIDDEN=1
+
+    "$@" >"$logfile" 2>&1 &
+    SPINNER_PID=$!
+
+    local frames=("⠋" "⠙" "⠹" "⠸" "⠼" "⠴" "⠦" "⠧" "⠇" "⠏")
+    local tick=0 elapsed=0 glyph=""
+    while kill -0 "$SPINNER_PID" 2>/dev/null; do
+      glyph="${frames[tick % 10]}"
+      elapsed=$(( SECONDS - start_sec ))
+      if [ "$elapsed" -gt 0 ]; then
+        printf '\r  %s%s%s  %s%s%s  %s%ds%s\033[K' \
+          "$DS_BLUE_450" "$glyph" "$NC" "$DS_MUTED" "$msg" "$NC" "$DS_DIM" "$elapsed" "$NC" >&4
+      else
+        printf '\r  %s%s%s  %s%s%s\033[K' \
+          "$DS_BLUE_450" "$glyph" "$NC" "$DS_MUTED" "$msg" "$NC" >&4
+      fi
+      tick=$(( tick + 1 ))
+      sleep 0.1 2>/dev/null || sleep 1
+    done
+
+    wait "$SPINNER_PID" || ret=$?
+    SPINNER_PID=""
+
+    printf '\r\033[K\033[?25h' >&4
+    exec 4>&-
+    CURSOR_HIDDEN=0
+  else
+    "$@" >"$logfile" 2>&1 || ret=$?
+  fi
+
+  LAST_ELAPSED=$(( SECONDS - start_sec ))
+  return "$ret"
+}
+
+print_completion() {
+  local proj_ver="$1" transition="$2" meta_line="$3" mode="$4"
+  printf '\n'
+  ui_rule
+  printf '\n'
+  if [ "$TERM_COLS" -ge 50 ]; then
+    printf '  %s   ▄      ▄   %s  %s│%s  %s%sDeepSeek Harness%s  %sv%s%s\n' \
+      "$DS_BLUE_500" "$NC" "$DS_DIM" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$proj_ver" "$NC"
+    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s  %s│%s  %s%s%s\n' \
+      "$DS_BLUE_450" "$NC" "$DS_DIM" "$NC" "$DS_TEXT" "$transition" "$NC"
+    printf '  %s█░░█ ▀▀▀█ █░░█%s  %s│%s  %s%s%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC" "$DS_SUB" "$meta_line" "$NC"
+    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s  %s│%s  %sAgent = Model + Harness%s\n' \
+      "$DS_ICE" "$NC" "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
+  else
+    printf '  %s   ▄      ▄   %s\n' "$DS_BLUE_500" "$NC"
+    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s\n' "$DS_BLUE_450" "$NC"
+    printf '  %s█░░█ ▀▀▀█ █░░█%s\n' "$DS_BLUE_300" "$NC"
+    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s\n' "$DS_ICE" "$NC"
+    printf '\n'
+    printf '  %s%sDeepSeek Harness%s  %sv%s%s\n' "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$proj_ver" "$NC"
+    printf '  %s%s%s\n' "$DS_TEXT" "$transition" "$NC"
+    printf '  %s%s%s\n' "$DS_SUB" "$meta_line" "$NC"
+    printf '  %sAgent = Model + Harness%s\n' "$DS_MUTED" "$NC"
+  fi
+  printf '\n'
+
+  local cmd="${DSH_CMD_NAME:-dsh}"
+  if [ "$mode" = "dsh" ]; then
+    printf '  %sTo start:%s\n\n' "$DS_MUTED" "$NC"
+    printf '    %s%s --version%s          %s# verify updated version%s\n' "$DS_TEXT" "$cmd" "$NC" "$DS_MUTED" "$NC"
+    printf '    %s%s web --port %s%s    %s# launch local Web UI%s\n' \
+      "$DS_TEXT" "$cmd" "${DSH_WEB_PORT:-3080}" "$NC" "$DS_MUTED" "$NC"
+    printf '\n'
+    printf '  %sNote: restart any running '\''%s web'\'' to use the new version.%s\n\n' "$DS_MUTED" "$cmd" "$NC"
+  else
+    printf '  %sPatch set refreshed. Restart any running '\''%s web'\'' to pick up changes.%s\n\n' "$DS_MUTED" "$cmd" "$NC"
+  fi
+}
+
+# --- Argument parsing --------------------------------------------------------
 ORIG_ARGV=("$@")
 SUBCMD="dsh"
 DSH_ASSUME_YES=0
@@ -67,30 +309,30 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -y|--yes) DSH_ASSUME_YES=1 ;;
     -v|--version)
-      [ $# -ge 2 ] || { echo "update.sh: -v/--version needs a version" >&2; exit 2; }
+      [ $# -ge 2 ] || { ui_err "update.sh: -v/--version needs a version"; exit 2; }
       SPEC="$2"; shift ;;
     -t|--tag)
-      [ $# -ge 2 ] || { echo "update.sh: -t/--tag needs a dist-tag" >&2; exit 2; }
+      [ $# -ge 2 ] || { ui_err "update.sh: -t/--tag needs a dist-tag"; exit 2; }
       TAG="$2"; shift ;;
     --from)
-      [ $# -ge 2 ] || { echo "update.sh: --from needs a path" >&2; exit 2; }
+      [ $# -ge 2 ] || { ui_err "update.sh: --from needs a path"; exit 2; }
       FROM_PATH="$2"; shift ;;
     --force) FORCE=1 ;;
     -h|--help) usage ;;
-    *) echo "update.sh: unknown option: $1" >&2; usage ;;
+    *) ui_err "update.sh: unknown option: $1"; usage ;;
   esac
   shift
 done
 
-# --- Helpers -----------------------------------------------------------------
+# --- Core Helpers ------------------------------------------------------------
 
 require_runtime() {
   if [ ! -x "$NODE_BIN" ]; then
-    echo "!! glibc Node not found at $NODE_BIN. Run: bash scripts/setup.sh" >&2
+    ui_err "glibc Node not found at $NODE_BIN. Run: bash scripts/setup.sh"
     exit 1
   fi
   if [ ! -d "$APP_DIR/node_modules/@deepseek-ai/dsh" ]; then
-    echo "!! dsh not installed in $APP_DIR. Run: bash scripts/setup.sh" >&2
+    ui_err "dsh not installed in $APP_DIR. Run: bash scripts/setup.sh"
     exit 1
   fi
 }
@@ -189,6 +431,11 @@ stage_patch_set() {
   }
 }
 
+stage_and_validate_patch_set() {
+  local dest="$1" work="$2"
+  stage_patch_set "$dest" "$work" && validate_patch_set "$dest"
+}
+
 install_machinery_from_stage() {
   local stage="$1"
   mkdir -p "$RUNTIME_DIR/lib" "$RUNTIME_DIR/scripts"
@@ -204,146 +451,243 @@ rewrite_launcher() {
   local wrapper="$RUNTIME_DIR/bin/dsh"
   local updater="$RUNTIME_DIR/scripts/update.sh"
   [ -f "$updater" ] || updater="$BASE_DIR/scripts/update.sh"
+  if [ "${DSH_SKIP_LAUNCHER_REWRITE:-0}" = "1" ]; then
+    mkdir -p "$RUNTIME_DIR/bin"
+    write_dsh_opener "$RUNTIME_DIR/bin/dsh-open"
+    return 0
+  fi
   write_dsh_wrapper "$wrapper" "$NODE_BIN" "$dsh_bin" "$updater"
   mkdir -p "$BIN_DIR"
   ln -sf "$wrapper" "$BIN_DIR/dsh"
-  echo "==> Launcher updated: $BIN_DIR/dsh -> $wrapper"
+}
+
+summarize_patch_log() {
+  local logfile="$1" applied skipped markers
+  applied="$(grep -cF 'OK (patch matches the installed version)' "$logfile" 2>/dev/null || true)"
+  skipped="$(grep -cF -- '-- skipped:' "$logfile" 2>/dev/null || true)"
+  markers="$(grep -cF 'OK marker present:' "$logfile" 2>/dev/null || true)"
+  printf 'applied %d, skipped %d (%d markers verified)' \
+    "${applied:-0}" "${skipped:-0}" "${markers:-0}"
 }
 
 # --- Subcommand: check -------------------------------------------------------
 
+_fetch_check_remote() {
+  local tag_out="$1" tags_out="$2"
+  latest_release_tag >"$tag_out" 2>/dev/null || printf 'unavailable\n' >"$tag_out"
+  fetch_dist_tags_json >"$tags_out" 2>/dev/null || : >"$tags_out"
+}
+
 cmd_check() {
+  ui_header "Update Check"
   require_runtime
   configure_glibc_node "$NODE_BIN" >/dev/null 2>&1 || true
 
-  local proj_ver node_ver dsh_ver latest_tag tags_json
+  local work proj_ver node_ver dsh_ver latest_tag tags_json
+  make_work_dir work "check"
+
   proj_ver="$(local_project_version)"
   node_ver="$(local_node_version)"
   dsh_ver="$(local_dsh_version)"
-  latest_tag="$(latest_release_tag 2>/dev/null || echo unavailable)"
-  tags_json="$(fetch_dist_tags_json)"
 
-  echo "dsh-termux : v${proj_ver}  (latest release: ${latest_tag})"
-  echo "Node.js    : v${node_ver}  (required: ^24.22.3 || >=26.13.1)"
-  echo "dsh        : ${dsh_ver}  (support floor: ${DSH_NPM_SUPPORT_FLOOR})"
-  if [ -n "$tags_json" ]; then
-    echo "npm tags   :"
-    run_glibc_node "$NODE_BIN" -e '
-      const tags = JSON.parse(process.argv[1]);
-      for (const [k, v] of Object.entries(tags)) console.log(`  ${k.padEnd(8)} -> ${v}`);
-    ' "$tags_json" 2>/dev/null || echo "  (unparsable)"
+  run_with_spinner "Checking remote versions..." "$work/check.log" \
+    _fetch_check_remote "$work/latest_tag" "$work/tags.json" || true
+
+  latest_tag="$(tr -d '[:space:]' < "$work/latest_tag" 2>/dev/null || echo unavailable)"
+  [ -n "$latest_tag" ] || latest_tag="unavailable"
+  tags_json="$(cat "$work/tags.json" 2>/dev/null || true)"
+
+  if [ "$latest_tag" = "v${proj_ver}" ]; then
+    printf '  %s·%s  %s%-11s%s %sv%s%s  %s(up to date)%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_MUTED" "dsh-termux" "$NC" "$DS_TEXT" "$proj_ver" "$NC" "$DS_GREEN" "$NC"
+  elif [ "$latest_tag" = "unavailable" ]; then
+    printf '  %s·%s  %s%-11s%s %sv%s%s  %s(latest: unavailable)%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_MUTED" "dsh-termux" "$NC" "$DS_TEXT" "$proj_ver" "$NC" "$DS_MUTED" "$NC"
   else
-    echo "npm tags   : unavailable"
+    printf '  %s·%s  %s%-11s%s %sv%s%s  %s(latest: %s · update available)%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_MUTED" "dsh-termux" "$NC" "$DS_TEXT" "$proj_ver" "$NC" "$DS_AMBER" "$latest_tag" "$NC"
   fi
+  printf '  %s·%s  %s%-11s%s %sv%s%s  %s(required: ^24.22.3 || >=26.13.1)%s\n' \
+    "$DS_BLUE_300" "$NC" "$DS_MUTED" "Node.js" "$NC" "$DS_TEXT" "$node_ver" "$NC" "$DS_MUTED" "$NC"
+  printf '  %s·%s  %s%-11s%s %s%s%s  %s(floor: %s)%s\n' \
+    "$DS_BLUE_300" "$NC" "$DS_MUTED" "dsh" "$NC" "$DS_TEXT" "$dsh_ver" "$NC" "$DS_MUTED" "$DSH_NPM_SUPPORT_FLOOR" "$NC"
+
+  printf '\n'
+  printf '  %snpm dist-tags%s\n' "$DS_SUB" "$NC"
+  if [ -n "$tags_json" ]; then
+    local parsed k v badge
+    parsed="$(run_glibc_node "$NODE_BIN" -e '
+      const tags = JSON.parse(process.argv[1]);
+      for (const [k, v] of Object.entries(tags)) console.log(`${k}\t${v}`);
+    ' "$tags_json" 2>/dev/null || true)"
+    if [ -n "$parsed" ]; then
+      while IFS=$'\t' read -r k v; do
+        [ -n "$k" ] || continue
+        badge=""
+        if [ "$v" = "$dsh_ver" ]; then
+          badge="  ${DS_BLUE_300}(installed)${NC}"
+        fi
+        printf '  %s·%s  %s%-11s%s %s%s%s%s\n' \
+          "$DS_BLUE_300" "$NC" "$DS_MUTED" "$k" "$NC" "$DS_TEXT" "$v" "$NC" "$badge"
+      done <<< "$parsed"
+    else
+      ui_info "tags" "(unparsable)"
+    fi
+  else
+    ui_info "tags" "unavailable"
+  fi
+  printf '\n'
 }
 
 # --- Subcommand: patches -----------------------------------------------------
 
+_reverse_old_patch_set() {
+  local old_set="$1"
+  # shellcheck disable=SC1091
+  source "$old_set/registry.sh"
+  dsh_reverse_patch_set "$APP_DIR" "$old_set/patches"
+}
+
+_apply_refreshed_patch_set() {
+  # shellcheck disable=SC1091
+  source "$RUNTIME_DIR/lib/common.sh"
+  # shellcheck disable=SC1091
+  source "$RUNTIME_DIR/lib/patches.sh"
+  dsh_apply_patch_set "$APP_DIR" "$RUNTIME_DIR/patches"
+  configure_glibc_app_binaries "$APP_DIR"
+}
+
 cmd_patches() {
+  ui_header "Patch Set Updater"
   require_runtime
-  configure_glibc_node "$NODE_BIN"
 
-  local tmp_root stage old_set old_sig new_sig old_ver new_ver src_desc
-  tmp_root="${TMPDIR:-$HOME/.cache}/dsh-termux-update"
-  mkdir -p "$tmp_root"
-  PATCHES_WORK="$(mktemp -d "$tmp_root/patches.XXXXXXXX")"
-  trap 'rm -rf "${PATCHES_WORK:-}"' EXIT
-  stage="$PATCHES_WORK/stage"
+  local work stage old_set old_sig new_sig old_ver new_ver src_desc patch_count rev_summary patch_summary
+  make_work_dir work "patches"
 
-  if [ -n "$FROM_PATH" ]; then
-    src_desc="$FROM_PATH"
-  else
-    src_desc="$(latest_release_tag 2>/dev/null || echo latest)"
+  if ! run_with_spinner "Checking glibc Node..." "$work/node.log" configure_glibc_node "$NODE_BIN"; then
+    dump_log_on_error "$work/node.log"
+    exit 1
   fi
-  echo "==> [patches] Staging patch set ($src_desc) ..."
-  stage_patch_set "$stage" "$PATCHES_WORK"
-  validate_patch_set "$stage"
 
   old_ver="$(local_project_version)"
+  ui_info "Installed" "v${old_ver} (dsh $(local_dsh_version))"
+
+  stage="$work/stage"
+  if [ -n "$FROM_PATH" ]; then
+    src_desc="$(ui_display_path "$FROM_PATH")"
+  else
+    run_with_spinner "Checking latest release..." "$work/tag.log" latest_release_tag || true
+    src_desc="$(tr -d '[:space:]' < "$work/tag.log" 2>/dev/null || echo latest)"
+    [ -n "$src_desc" ] || src_desc="latest"
+  fi
+
+  if ! run_with_spinner "Staging patch set ($src_desc)..." "$work/stage.log" \
+    stage_and_validate_patch_set "$stage" "$work"; then
+    ui_err "Failed to stage or validate patch set ($src_desc)."
+    dump_log_on_error "$work/stage.log"
+    exit 1
+  fi
+
   new_ver="$(tr -d '[:space:]' < "$stage/VERSION")"
+  patch_count="$(set -- "$stage"/patches/*.patch; [ -e "$1" ] && echo "$#" || echo 0)"
+  ui_ok "Staged" "v${new_ver} (${patch_count} patches verified)"
+
   old_sig="$(machinery_signature "$RUNTIME_DIR")"
   new_sig="$(machinery_signature "$stage")"
 
   if [ "$old_sig" = "$new_sig" ] && [ "$FORCE" != 1 ]; then
-    echo "==> [patches] Already current (v${old_ver}; $src_desc). Pass --force to re-apply."
+    ui_ok "Patch set" "already current (v${old_ver}; ${src_desc})"
+    printf '     %sPass --force to re-apply.%s\n\n' "$DS_MUTED" "$NC"
     return 0
   fi
 
   # Snapshot the previous patch set so removed/edited patches reverse cleanly.
   old_set=""
   if [ -f "$RUNTIME_DIR/lib/patches.sh" ] && [ -d "$RUNTIME_DIR/patches" ]; then
-    old_set="$PATCHES_WORK/old"
+    old_set="$work/old"
     mkdir -p "$old_set/patches"
     sed -n '/^DSH_PATCH_SET=(/,/^)/p' "$RUNTIME_DIR/lib/patches.sh" > "$old_set/registry.sh"
     cp "$RUNTIME_DIR"/patches/*.patch "$old_set/patches/" 2>/dev/null || true
   fi
 
   install_machinery_from_stage "$stage"
-  echo "==> [patches] Machinery updated: v${old_ver} -> v${new_ver}"
+  ui_ok "Machinery" "v${old_ver} -> v${new_ver}"
 
   if [ -n "$old_set" ] && [ -f "$old_set/registry.sh" ]; then
-    echo "==> [patches] Reversing previous patch set ..."
-    (
-      # shellcheck disable=SC1091
-      source "$old_set/registry.sh"
-      dsh_reverse_patch_set "$APP_DIR" "$old_set/patches"
-    )
+    if ! run_with_spinner "Reversing previous patch set..." "$work/reverse.log" \
+      _reverse_old_patch_set "$old_set"; then
+      ui_err "Failed to reverse previous patch set."
+      dump_log_on_error "$work/reverse.log"
+      exit 1
+    fi
+    rev_summary="$(grep -m1 '^==> Reversed ' "$work/reverse.log" 2>/dev/null | sed 's/^==> //' || true)"
+    ui_ok "Reverse" "${rev_summary:-previous patch set reversed}"
   fi
 
-  echo "==> [patches] Applying refreshed patch set ..."
-  (
-    # shellcheck disable=SC1091
-    source "$RUNTIME_DIR/lib/common.sh"
-    # shellcheck disable=SC1091
-    source "$RUNTIME_DIR/lib/patches.sh"
-    dsh_apply_patch_set "$APP_DIR" "$RUNTIME_DIR/patches"
-    configure_glibc_app_binaries "$APP_DIR"
-  )
+  if ! run_with_spinner "Applying refreshed patch set..." "$work/apply.log" \
+    _apply_refreshed_patch_set; then
+    ui_err "Failed to apply refreshed patch set."
+    dump_log_on_error "$work/apply.log"
+    exit 1
+  fi
+  patch_summary="$(summarize_patch_log "$work/apply.log")"
+  ui_ok "Patches" "$patch_summary"
+
   rewrite_launcher
-  echo "==> [patches] Done. dsh version unchanged ($(local_dsh_version))."
+  if [ "${DSH_SKIP_LAUNCHER_REWRITE:-0}" = "1" ]; then
+    ui_ok "Launcher" "preserved (${DSH_CMD_NAME:-dsh-staging})"
+  else
+    ui_ok "Launcher" "$(ui_display_path "$BIN_DIR/dsh") -> $(ui_display_path "$RUNTIME_DIR/bin/dsh")"
+  fi
+
+  print_completion "$new_ver" "patches v${old_ver} -> v${new_ver}" \
+    "dsh $(local_dsh_version) · Node v$(local_node_version)" "patches"
 }
 
 # --- Subcommand: dsh (default) -----------------------------------------------
 
 auto_refresh_machinery() {
-  [ "${DSH_UPDATER_REFRESHED:-0}" = "1" ] && return 0
-
-  local latest_tag local_ver
-  latest_tag="$(latest_release_tag 2>/dev/null || true)"
-  [ -n "$latest_tag" ] || return 0
+  local work="$1"
+  local local_ver
   local_ver="$(local_project_version)"
 
-  if [ "$latest_tag" = "v${local_ver}" ]; then
-    echo "    patch set  : current (${latest_tag})"
+  if [ "${DSH_UPDATER_REFRESHED:-0}" = "1" ]; then
+    ui_ok "Patch set" "refreshed (v${local_ver})"
     return 0
   fi
 
-  echo "==> Newer dsh-termux release detected (local v${local_ver} -> ${latest_tag}); refreshing patch set ..."
-  local tmp_root work stage old_sig new_sig
-  tmp_root="${TMPDIR:-$HOME/.cache}/dsh-termux-update"
-  mkdir -p "$tmp_root"
-  work="$(mktemp -d "$tmp_root/auto.XXXXXXXX")"
-  stage="$work/stage"
-  if ! stage_patch_set "$stage" "$work" || ! validate_patch_set "$stage"; then
-    rm -rf "$work"
-    echo "    (warning: patch-set refresh failed; continuing with local v${local_ver})" >&2
+  local latest_tag=""
+  run_with_spinner "Checking latest dsh-termux release..." "$work/rel.log" \
+    latest_release_tag || true
+  latest_tag="$(tr -d '[:space:]' < "$work/rel.log" 2>/dev/null || true)"
+  [ -n "$latest_tag" ] || return 0
+
+  if [ "$latest_tag" = "v${local_ver}" ]; then
+    ui_ok "Patch set" "current (${latest_tag})"
+    return 0
+  fi
+
+  local stage="$work/auto-stage" old_sig new_sig
+  if ! run_with_spinner "Refreshing patch set (v${local_ver} -> ${latest_tag})..." "$work/auto.log" \
+    stage_and_validate_patch_set "$stage" "$work"; then
+    ui_warn "Patch set" "refresh failed; continuing with local v${local_ver}"
     return 0
   fi
   old_sig="$(machinery_signature "$RUNTIME_DIR")"
   new_sig="$(machinery_signature "$stage")"
   if [ "$old_sig" = "$new_sig" ]; then
-    rm -rf "$work"
+    ui_ok "Patch set" "current (v${local_ver})"
     return 0
   fi
   install_machinery_from_stage "$stage"
-  rm -rf "$work"
-  echo "==> Patch set refreshed; continuing dsh update with new updater ..."
+  ui_ok "Patch set" "v${local_ver} -> ${latest_tag} (restarting updater)"
+  cleanup
   export DSH_UPDATER_REFRESHED=1
   exec bash "$RUNTIME_DIR/scripts/update.sh" "${ORIG_ARGV[@]}"
 }
 
 pick_target_spec() {
-  local tags_json="$1"
+  local tags_json="$1" current_ver="${2:-}"
   if [ -n "$SPEC" ]; then
     printf '@deepseek-ai/dsh@%s\n' "$SPEC"
     return
@@ -358,26 +702,35 @@ pick_target_spec() {
   fi
 
   local -a keys=() vals=()
-  local k v i=1 choice
+  local k v i=1 choice badge floor_rc
+  printf '\n  %sSelect target version:%s\n' "$DS_SUB" "$NC" >&2
   if [ -n "$tags_json" ]; then
     while IFS=$'\t' read -r k v; do
       [ -n "$k" ] || continue
       keys+=("$k"); vals+=("$v")
-      printf '      [%d] %-8s -> %s\n' "$i" "$k" "$v" >&2
+      badge=""
+      floor_rc=0; dsh_version_below_floor "$v" || floor_rc=$?
+      if [ "$v" = "$current_ver" ]; then
+        badge="  ${DS_BLUE_300}(installed)${NC}"
+      elif [ "$floor_rc" = "0" ]; then
+        badge="  ${DS_DIM}(below floor)${NC}"
+      fi
+      printf '    %s[%d]%s %s%-8s%s %s->%s %s%s%s%s\n' \
+        "$DS_BLUE_300" "$i" "$NC" "$DS_SUB" "$k" "$NC" "$DS_DIM" "$NC" "$DS_TEXT" "$v" "$NC" "$badge" >&2
       i=$((i + 1))
     done < <(run_glibc_node "$NODE_BIN" -e '
       const tags = JSON.parse(process.argv[1]);
       for (const [k, v] of Object.entries(tags)) console.log(`${k}\t${v}`);
     ' "$tags_json" 2>/dev/null || true)
   fi
-  echo "      [0] exact version" >&2
-  read -r -p "    Select target [1-$((i - 1)), 0=version, Enter=latest]: " choice
+  printf '    %s[0]%s %sexact version%s\n' "$DS_BLUE_300" "$NC" "$DS_MUTED" "$NC" >&2
+  read -r -p "  ${DS_BLUE_450}▸${NC} Select [1-$((i - 1)), 0=exact, Enter=latest]: " choice
   if [ -z "$choice" ]; then
     printf '@deepseek-ai/dsh@latest\n'
     return
   fi
   if [ "$choice" = "0" ]; then
-    read -r -p "    Exact version (e.g. 0.2.2-rc.5): " SPEC
+    read -r -p "  ${DS_BLUE_450}▸${NC} Exact version (e.g. ${DSH_NPM_SUPPORT_FLOOR}): " SPEC
     printf '@deepseek-ai/dsh@%s\n' "$SPEC"
     return
   fi
@@ -389,36 +742,51 @@ pick_target_spec() {
 }
 
 cmd_dsh() {
+  ui_header "Updater"
   require_runtime
-  configure_glibc_node "$NODE_BIN"
 
-  local node_ver current_ver tags_json target_spec target_ver floor_rc new_ver
-  node_ver="$(local_node_version)"
-  if ! validate_node_version "$node_ver" >/dev/null 2>&1; then
-    echo "!! Installed Node.js v${node_ver} is below dsh's requirement (^24.22.3 || >=26.13.1)." >&2
-    echo "   Reinstall with the latest release or run: bash scripts/install-node.sh" >&2
+  local work node_ver proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary
+  make_work_dir work "dsh"
+
+  if ! run_with_spinner "Checking glibc Node..." "$work/node.log" configure_glibc_node "$NODE_BIN"; then
+    dump_log_on_error "$work/node.log"
     exit 1
   fi
 
+  node_ver="$(local_node_version)"
+  if ! validate_node_version "$node_ver" >/dev/null 2>&1; then
+    ui_err "Installed Node.js v${node_ver} is below dsh's requirement (^24.22.3 || >=26.13.1)."
+    printf '     %sReinstall with the latest release or run: bash scripts/install-node.sh%s\n' \
+      "$DS_MUTED" "$NC" >&2
+    exit 1
+  fi
+
+  proj_ver="$(local_project_version)"
   current_ver="$(local_dsh_version)"
-  echo "==> [update] dsh updater (dsh-termux v$(local_project_version), Node v${node_ver})"
-  echo "    installed  : $current_ver"
+  ui_info "Installed" "dsh ${current_ver} (dsh-termux v${proj_ver} · Node v${node_ver})"
 
-  auto_refresh_machinery
+  auto_refresh_machinery "$work"
 
-  echo "==> Querying npm registry for @deepseek-ai/dsh ..."
-  tags_json="$(fetch_dist_tags_json)"
+  run_with_spinner "Querying npm registry for @deepseek-ai/dsh..." "$work/tags.json" \
+    fetch_dist_tags_json || true
+  tags_json="$(cat "$work/tags.json" 2>/dev/null || true)"
+  if [ -n "$tags_json" ]; then
+    ui_ok "Registry" "npm dist-tags fetched"
+  else
+    ui_warn "Registry" "could not fetch npm dist-tags"
+  fi
 
   local prompted_menu=0
   if [ -z "$SPEC" ] && [ -z "$TAG" ] && [ "$DSH_ASSUME_YES" != "1" ]; then
     prompted_menu=1
   fi
-  target_spec="$(pick_target_spec "$tags_json")"
+  target_spec="$(pick_target_spec "$tags_json" "$current_ver")"
 
   # Resolve to ONE exact version (using JSON dist-tags first, registry fallback).
   local want
   want="$(dsh_spec_version "$target_spec")" || {
-    echo "!! Invalid target spec: $target_spec" >&2; exit 1
+    ui_err "Invalid target spec: $target_spec"
+    exit 1
   }
   [ -n "$want" ] || want="latest"
   if _dsh_semver_parts "$want" >/dev/null 2>&1; then
@@ -436,7 +804,7 @@ cmd_dsh() {
     fi
   fi
   [ -n "$target_ver" ] || {
-    echo "!! Cannot resolve '$target_spec' to a single @deepseek-ai/dsh version." >&2
+    ui_err "Cannot resolve '$target_spec' to a single @deepseek-ai/dsh version."
     exit 1
   }
 
@@ -444,32 +812,48 @@ cmd_dsh() {
   case "$floor_rc" in
     0) dsh_floor_refusal "$target_ver" "update to"; exit 1 ;;
     1) ;;
-    *) echo "!! Uncomparable version: $target_ver" >&2; exit 1 ;;
+    *) ui_err "Uncomparable version: $target_ver"; exit 1 ;;
   esac
 
-  echo "==> Target: @deepseek-ai/dsh@${target_ver}"
+  ui_info "Target" "@deepseek-ai/dsh@${target_ver}"
   if [ "$prompted_menu" = "0" ] && ! ask_yes_no "Install @deepseek-ai/dsh@${target_ver}?"; then
-    echo "Aborted."
+    ui_info "Status" "Aborted by user."
     exit 1
   fi
 
   cd "$APP_DIR"
-  echo "==> Installing @deepseek-ai/dsh@${target_ver} (--ignore-scripts) ..."
-  run_glibc_node "$NODE_BIN" "$NPM_CLI" install "@deepseek-ai/dsh@${target_ver}" --ignore-scripts
-
-  echo "==> Applying Android patches ..."
-  if ! dsh_apply_patch_set "$APP_DIR" "$PATCHES_DIR"; then
-    echo "!! Patches do not apply to @deepseek-ai/dsh@${target_ver}." >&2
-    echo "   See PATCHES.md to update the failing patch." >&2
+  if ! run_with_spinner "Installing @deepseek-ai/dsh@${target_ver} ..." "$work/npm.log" \
+    run_glibc_node "$NODE_BIN" "$NPM_CLI" install "@deepseek-ai/dsh@${target_ver}" --ignore-scripts; then
+    ui_err "npm install failed for @deepseek-ai/dsh@${target_ver}."
+    dump_log_on_error "$work/npm.log"
     exit 1
   fi
-  configure_glibc_app_binaries "$APP_DIR"
+  ui_ok "Installed" "@deepseek-ai/dsh@${target_ver} (${LAST_ELAPSED}s)"
+
+  if ! run_with_spinner "Applying Android patches..." "$work/patches.log" \
+    dsh_apply_patch_set "$APP_DIR" "$PATCHES_DIR"; then
+    ui_err "Patches do not apply to @deepseek-ai/dsh@${target_ver}."
+    dump_log_on_error "$work/patches.log"
+    printf '     %sSee PATCHES.md to update the failing patch.%s\n' "$DS_MUTED" "$NC" >&2
+    exit 1
+  fi
+  patch_summary="$(summarize_patch_log "$work/patches.log")"
+  ui_ok "Patches" "$patch_summary"
+
+  if ! run_with_spinner "Configuring glibc ELFs..." "$work/elf.log" \
+    configure_glibc_app_binaries "$APP_DIR"; then
+    ui_err "Failed to configure bundled glibc ELFs."
+    dump_log_on_error "$work/elf.log"
+    exit 1
+  fi
   rewrite_launcher
+  ui_ok "Runtime" "glibc ELFs & launcher updated"
 
   new_ver="$(local_dsh_version)"
-  echo "==> Done: dsh ${current_ver} -> ${new_ver}"
   dsh_warn_removed_agent_loop_agents "$target_ver" "${DSH_HOME:-$HOME/.dsh}" || true
-  echo "    Start web UI:  dsh web --port ${DSH_WEB_PORT:-3080}"
+
+  print_completion "$proj_ver" "dsh ${current_ver} -> ${new_ver}" \
+    "Node v${node_ver} · Termux arm64" "dsh"
 }
 
 case "$SUBCMD" in
