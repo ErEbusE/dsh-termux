@@ -4,27 +4,31 @@
 #
 # Usage:
 #   dsh update [-t TAG | -v VER] [-y]            Update dsh from npm (interactive if no -t/-v)
+#   dsh update node [-v VER] [--from PATH] [-y]  Update bundled glibc Node.js binary
 #   dsh update patches [--from PATH] [--force]   Refresh and re-apply patches only (no npm)
 #   dsh update check                             Check local vs remote versions (read-only)
 #   dsh update -h                                Show this help
 #
 # Subcommands:
 #   (default)       Refresh the patch set if a newer dsh-termux release exists,
-#                   then install the chosen @deepseek-ai/dsh version (>= floor),
-#                   re-apply Android patches, configure glibc ELFs, and rewrite
-#                   the `dsh` launcher.
+#                   upgrade Node.js if below requirement, then install the chosen
+#                   @deepseek-ai/dsh version (>= floor), re-apply Android patches,
+#                   configure glibc ELFs, and rewrite the `dsh` launcher.
+#   node            Download (or load via `--from`) a glibc linux-arm64 Node.js
+#                   archive, verify SHA-256 and version requirement, configure
+#                   its ELF interpreter, and atomically replace `node/`.
 #   patches         Refresh lib/ + scripts/update.sh + patches/ + VERSION from
 #                   the latest GitHub release (or local --from dir/tar.gz) and
 #                   re-apply patches to the installed dsh without touching npm.
-#   check           Print installed vs available versions of dsh-termux, Node,
-#                   and dsh without modifying anything.
+#   check           Print installed vs available versions of dsh-termux and dsh,
+#                   plus local Node.js compatibility, without modifying anything.
 #
 # Flags:
 #   -t, --tag TAG       npm dist-tag to install (e.g. latest, next, alpha)
-#   -v, --version VER   exact @deepseek-ai/dsh version (e.g. 0.2.2-rc.5)
-#   -y, --yes           auto-accept prompts (defaults to `latest` if no -t/-v)
-#   --from PATH         with `patches`: local directory or .tar.gz patch set
-#   --force             with `patches`: re-apply even when already current
+#   -v, --version VER   exact dsh or Node.js version (e.g. 0.3.0-rc.4 / 24.23.0)
+#   -y, --yes           auto-accept prompts (defaults to `latest` / pinned NODE_VERSION)
+#   --from PATH         local dir or archive for `node` or `patches` (offline)
+#   --force             with `node` or `patches`: reinstall / re-apply even when unchanged
 #   -h, --help          show this help
 # help-end
 set -euo pipefail
@@ -36,8 +40,9 @@ source "$BASE_DIR/lib/common.sh"
 source "$BASE_DIR/lib/patches.sh"
 
 RUNTIME_DIR="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
-NODE_BIN="$RUNTIME_DIR/node/bin/node"
-NPM_CLI="$RUNTIME_DIR/node/lib/node_modules/npm/bin/npm-cli.js"
+NODE_ROOT="$RUNTIME_DIR/node"
+NODE_BIN="$NODE_ROOT/bin/node"
+NPM_CLI="$NODE_ROOT/lib/node_modules/npm/bin/npm-cli.js"
 APP_DIR="${DSH_APP_DIR:-$RUNTIME_DIR/app}"
 PATCHES_DIR="$BASE_DIR/patches"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
@@ -305,6 +310,8 @@ print_completion() {
       "$DS_TEXT" "$cmd" "${DSH_WEB_PORT:-3080}" "$NC" "$DS_MUTED" "$NC"
     printf '\n'
     printf '  %sNote: restart any running '\''%s web'\'' to use the new version.%s\n\n' "$DS_MUTED" "$cmd" "$NC"
+  elif [ "$mode" = "node" ]; then
+    printf '  %sNode.js updated. Restart any running '\''%s web'\'' to use the new runtime.%s\n\n' "$DS_MUTED" "$cmd" "$NC"
   else
     printf '  %sPatch set refreshed. Restart any running '\''%s web'\'' to pick up changes.%s\n\n' "$DS_MUTED" "$cmd" "$NC"
   fi
@@ -342,7 +349,7 @@ style_usage_token() {
     printf '%s%s%s%s%s' "$pre" "$DS_BLUE_300" "$core" "$suf" "$NC"
   elif [[ "$core" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
     printf '%s%s%s%s%s' "$pre" "$DS_ICE" "$core" "$suf" "$NC"
-  elif [ "$core" = "patches" ] || [ "$core" = "check" ]; then
+  elif [ "$core" = "node" ] || [ "$core" = "patches" ] || [ "$core" = "check" ]; then
     printf '%s%s%s%s%s%s' "$pre" "$BOLD" "$DS_BLUE_300" "$core" "$suf" "$NC"
   else
     printf '%s%s%s%s%s%s' "$pre" "$BOLD" "$DS_TEXT" "$core" "$suf" "$NC"
@@ -444,7 +451,7 @@ usage() {
 
 if [ $# -gt 0 ]; then
   case "$1" in
-    patches|check) SUBCMD="$1"; shift ;;
+    node|patches|check) SUBCMD="$1"; shift ;;
     help) usage ;;
   esac
 fi
@@ -520,16 +527,24 @@ machinery_signature() {
   local dir="$1"
   {
     cat "$dir/VERSION" 2>/dev/null
+    cat "$dir/NODE_VERSION" 2>/dev/null || true
     cat "$dir/lib/common.sh" "$dir/lib/patches.sh" "$dir/scripts/update.sh" 2>/dev/null
     cat "$dir"/patches/*.patch 2>/dev/null
   } | cksum
 }
 
 validate_patch_set() {
-  local dir="$1" f missing=0 entries entry patch
+  local dir="$1" f missing=0 entries entry patch pinned_node
   for f in lib/common.sh lib/patches.sh scripts/update.sh VERSION; do
     [ -f "$dir/$f" ] || { echo "!! patch set missing $f: $dir" >&2; missing=1; }
   done
+  if [ -f "$dir/NODE_VERSION" ]; then
+    pinned_node="$(tr -d '[:space:]' < "$dir/NODE_VERSION" 2>/dev/null || true)"
+    if [ -z "$pinned_node" ] || ! validate_node_version "$pinned_node" >/dev/null 2>&1; then
+      echo "!! invalid NODE_VERSION in patch set ($pinned_node): $dir" >&2
+      missing=1
+    fi
+  fi
   if [ ! -d "$dir/patches" ] || ! compgen -G "$dir/patches/*.patch" >/dev/null; then
     echo "!! patch set has no patches/*.patch: $dir" >&2
     missing=1
@@ -556,11 +571,14 @@ stage_patch_set() {
     if [ -d "$FROM_PATH" ]; then
       cp -R "$FROM_PATH/lib" "$FROM_PATH/scripts" "$FROM_PATH/patches" "$dest/" 2>/dev/null || true
       cp "$FROM_PATH/VERSION" "$dest/" 2>/dev/null || true
+      [ -f "$FROM_PATH/NODE_VERSION" ] && cp "$FROM_PATH/NODE_VERSION" "$dest/" 2>/dev/null || true
     elif [ -f "$FROM_PATH" ]; then
       tar -xzf "$FROM_PATH" -C "$dest" lib scripts patches VERSION 2>/dev/null || {
         echo "!! --from: $FROM_PATH is not a valid patch-set tarball" >&2
         return 1
       }
+      tar -xzf "$FROM_PATH" -C "$dest" NODE_VERSION 2>/dev/null \
+        || tar -xzf "$FROM_PATH" -C "$dest" ./NODE_VERSION 2>/dev/null || true
     else
       echo "!! --from: path not found: $FROM_PATH" >&2
       return 1
@@ -578,6 +596,8 @@ stage_patch_set() {
     echo "!! downloaded patch-set archive has unexpected layout" >&2
     return 1
   }
+  tar -xzf "$pkg" -C "$dest" NODE_VERSION 2>/dev/null \
+    || tar -xzf "$pkg" -C "$dest" ./NODE_VERSION 2>/dev/null || true
 }
 
 stage_and_validate_patch_set() {
@@ -593,6 +613,9 @@ install_machinery_from_stage() {
   rm -rf "$RUNTIME_DIR/patches"
   cp -R "$stage/patches" "$RUNTIME_DIR/patches"
   cp "$stage/VERSION" "$RUNTIME_DIR/VERSION"
+  if [ -f "$stage/NODE_VERSION" ]; then
+    cp "$stage/NODE_VERSION" "$RUNTIME_DIR/NODE_VERSION"
+  fi
 }
 
 rewrite_launcher() {
@@ -656,8 +679,13 @@ cmd_check() {
     printf '  %s·%s  %s%-11s%s %sv%s%s  %s(latest: %s · update available)%s\n' \
       "$DS_BLUE_300" "$NC" "$DS_MUTED" "dsh-termux" "$NC" "$DS_TEXT" "$proj_ver" "$NC" "$DS_AMBER" "$latest_tag" "$NC"
   fi
-  printf '  %s·%s  %s%-11s%s %sv%s%s  %s(required: ^24.22.3 || >=26.13.1)%s\n' \
-    "$DS_BLUE_300" "$NC" "$DS_MUTED" "Node.js" "$NC" "$DS_TEXT" "$node_ver" "$NC" "$DS_MUTED" "$NC"
+  if validate_node_version "$node_ver" >/dev/null 2>&1; then
+    printf '  %s·%s  %s%-11s%s %sv%s%s  %s(required: %s)%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_MUTED" "Node.js" "$NC" "$DS_TEXT" "$node_ver" "$NC" "$DS_MUTED" "$DSH_NODE_VERSION_REQ" "$NC"
+  else
+    printf '  %s✕%s  %s%-11s%s %sv%s%s  %s(unsupported · required: %s)%s\n' \
+      "$DS_RED" "$NC" "$DS_RED" "Node.js" "$NC" "$DS_TEXT" "$node_ver" "$NC" "$DS_RED" "$DSH_NODE_VERSION_REQ" "$NC"
+  fi
   printf '  %s·%s  %s%-11s%s %s%s%s  %s(floor: %s)%s\n' \
     "$DS_BLUE_300" "$NC" "$DS_MUTED" "dsh" "$NC" "$DS_TEXT" "$dsh_ver" "$NC" "$DS_MUTED" "$DSH_NPM_SUPPORT_FLOOR" "$NC"
 
@@ -795,6 +823,308 @@ cmd_patches() {
     "dsh $(local_dsh_version) · Node v$(local_node_version)" "patches"
 }
 
+# --- Subcommand: node --------------------------------------------------------
+
+resolve_default_node_version() {
+  local v=""
+  if [ -n "${DSH_NODE_VERSION:-}" ]; then
+    v="${DSH_NODE_VERSION#v}"
+  elif [ -f "$RUNTIME_DIR/NODE_VERSION" ]; then
+    v="$(tr -d '[:space:]' < "$RUNTIME_DIR/NODE_VERSION" 2>/dev/null || true)"
+  elif [ -f "$BASE_DIR/NODE_VERSION" ]; then
+    v="$(tr -d '[:space:]' < "$BASE_DIR/NODE_VERSION" 2>/dev/null || true)"
+  else
+    v="$(curl -fsSL --retry 2 --connect-timeout 10 \
+      "https://raw.githubusercontent.com/$REPO/main/NODE_VERSION" 2>/dev/null \
+      | tr -d '[:space:]' || true)"
+  fi
+  v="${v#v}"
+  [ -n "$v" ] || return 1
+  printf '%s' "$v"
+}
+
+sha256_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    echo "!! neither sha256sum nor shasum found in PATH" >&2
+    return 1
+  fi
+}
+
+_extract_node_archive() {
+  local archive="$1" dest="$2"
+  mkdir -p "$dest"
+  case "$archive" in
+    *.tar.xz|*.txz)
+      if ! command -v xz >/dev/null 2>&1; then
+        echo "!! xz is required to extract .tar.xz (install with: pkg install xz-utils)" >&2
+        return 1
+      fi
+      tar -xJf "$archive" -C "$dest"
+      ;;
+    *.tar.gz|*.tgz)
+      tar -xzf "$archive" -C "$dest"
+      ;;
+    *)
+      tar -xf "$archive" -C "$dest"
+      ;;
+  esac
+}
+
+_download_and_verify_node() {
+  local target_ver="$1" work="$2"
+  local arch mirror tarball_name tarball shasums expected actual
+  arch="$(uname -m)"
+  if [ "$arch" != "aarch64" ] && [ "$arch" != "arm64" ]; then
+    echo "!! Only arm64/aarch64 devices are supported (detected: $arch)." >&2
+    return 1
+  fi
+
+  mirror="${DSH_NODE_MIRROR:-https://nodejs.org/dist}"
+  mirror="${mirror%/}"
+  tarball_name="node-v${target_ver}-linux-arm64.tar.xz"
+  tarball="$work/$tarball_name"
+  shasums="$work/SHASUMS256.txt"
+
+  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 \
+    -o "$tarball" "${mirror}/v${target_ver}/${tarball_name}"; then
+    echo "!! failed to download ${mirror}/v${target_ver}/${tarball_name}" >&2
+    return 1
+  fi
+  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 \
+    -o "$shasums" "${mirror}/v${target_ver}/SHASUMS256.txt"; then
+    echo "!! failed to download ${mirror}/v${target_ver}/SHASUMS256.txt" >&2
+    return 1
+  fi
+
+  expected="$(awk -v f="$tarball_name" '$2 == f || $2 == ("*" f) { print $1; exit }' "$shasums")"
+  if ! [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "!! SHASUMS256.txt missing valid SHA-256 entry for $tarball_name" >&2
+    return 1
+  fi
+  actual="$(sha256_file "$tarball")" || return 1
+  if [ "${actual,,}" != "${expected,,}" ]; then
+    echo "!! SHA-256 mismatch for $tarball_name" >&2
+    echo "   expected: $expected" >&2
+    echo "   actual  : $actual" >&2
+    return 1
+  fi
+  echo "    SHA-256 verified: $actual"
+}
+
+_stage_and_swap_node() {
+  local work="$1" src="$2" expected_ver="$3" staged="$4"
+  local extract_dir src_root actual_ver ver_err backup d
+  rm -rf "$staged"
+
+  if [ -d "$src" ]; then
+    if ! cp -R "$src" "$staged"; then
+      rm -rf "$staged"
+      echo "!! failed to stage Node.js directory from $src" >&2
+      return 1
+    fi
+  elif [ -f "$src" ]; then
+    extract_dir="$work/node-extract"
+    rm -rf "$extract_dir"
+    if ! _extract_node_archive "$src" "$extract_dir"; then
+      rm -rf "$staged"
+      return 1
+    fi
+    src_root=""
+    if [ -x "$extract_dir/bin/node" ]; then
+      src_root="$extract_dir"
+    else
+      for d in "$extract_dir"/*; do
+        if [ -d "$d" ] && [ -x "$d/bin/node" ]; then
+          src_root="$d"
+          break
+        fi
+      done
+    fi
+    if [ -z "$src_root" ]; then
+      rm -rf "$staged"
+      echo "!! archive does not contain bin/node: $src" >&2
+      return 1
+    fi
+    if ! mv "$src_root" "$staged"; then
+      rm -rf "$staged"
+      echo "!! failed to move extracted Node.js into $staged" >&2
+      return 1
+    fi
+  else
+    echo "!! Node.js source not found: $src" >&2
+    return 1
+  fi
+
+  if [ ! -x "$staged/bin/node" ]; then
+    rm -rf "$staged"
+    echo "!! staged Node.js missing executable bin/node" >&2
+    return 1
+  fi
+
+  if ! configure_glibc_node "$staged/bin/node"; then
+    rm -rf "$staged"
+    return 1
+  fi
+
+  actual_ver="$(run_glibc_node "$staged/bin/node" --version 2>/dev/null | tr -d 'v\r' || true)"
+  if [ -z "$actual_ver" ]; then
+    rm -rf "$staged"
+    echo "!! staged Node.js failed to report --version" >&2
+    return 1
+  fi
+  if ! ver_err="$(validate_node_version "$actual_ver")"; then
+    rm -rf "$staged"
+    echo "!! Refusing Node.js v${actual_ver}: does not meet requirement (${DSH_NODE_VERSION_REQ})." >&2
+    [ -n "$ver_err" ] && echo "$ver_err" >&2
+    return 1
+  fi
+  if [ -n "$expected_ver" ] && [ "$actual_ver" != "$expected_ver" ]; then
+    rm -rf "$staged"
+    echo "!! Staged Node.js version mismatch: got v${actual_ver}, expected v${expected_ver}" >&2
+    return 1
+  fi
+  if ! run_glibc_node "$staged/bin/node" -e 'process.exit(0)' >/dev/null 2>&1; then
+    rm -rf "$staged"
+    echo "!! Staged Node.js v${actual_ver} failed smoke test" >&2
+    return 1
+  fi
+
+  backup="$RUNTIME_DIR/node.old.$$"
+  rm -rf "$backup"
+  if [ -e "$NODE_ROOT" ]; then
+    if ! mv "$NODE_ROOT" "$backup"; then
+      rm -rf "$staged"
+      echo "!! failed to back up existing $NODE_ROOT" >&2
+      return 1
+    fi
+  fi
+  if ! mv "$staged" "$NODE_ROOT"; then
+    [ -e "$backup" ] && mv "$backup" "$NODE_ROOT" 2>/dev/null || true
+    rm -rf "$staged"
+    echo "!! failed to swap staged Node.js into $NODE_ROOT (rolled back)" >&2
+    return 1
+  fi
+  rm -rf "$backup"
+  echo "    Swapped Node.js -> v${actual_ver}"
+}
+
+cmd_node() {
+  ui_header "Node.js Updater"
+  if [ -n "$TAG" ]; then
+    ui_err "Usage" "-t/--tag is not supported with 'update node' (use -v <X.Y.Z>)."
+    ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."
+    exit 2
+  fi
+  if [ ! -d "$RUNTIME_DIR" ]; then
+    ui_err "Runtime" "Runtime directory not found at $(ui_display_path "$RUNTIME_DIR")"
+    ui_hint "Install first with install.sh or bash scripts/setup.sh"
+    exit 1
+  fi
+
+  local work current_ver target_ver="" ver_err staged new_node_ver proj_ver dsh_ver
+  if [ -n "$SPEC" ]; then
+    if ! ver_err="$(validate_node_version "$SPEC")"; then
+      ui_err "Node.js" "Unsupported target Node.js '${SPEC}' (required: ${DSH_NODE_VERSION_REQ})."
+      [ -n "$ver_err" ] && ui_hint "${ver_err#"${ver_err%%[![:space:]]*}"}"
+      exit 1
+    fi
+    target_ver="${SPEC#v}"
+  fi
+
+  make_work_dir work "node"
+
+  current_ver="none"
+  if [ -x "$NODE_BIN" ]; then
+    configure_glibc_node "$NODE_BIN" >/dev/null 2>&1 || true
+    current_ver="$(local_node_version)"
+  fi
+  ui_info "Installed" "Node.js ${current_ver} (required: ${DSH_NODE_VERSION_REQ})"
+
+  if [ -n "$FROM_PATH" ]; then
+    if [ ! -e "$FROM_PATH" ]; then
+      ui_err "Source" "Path not found: $FROM_PATH"
+      exit 1
+    fi
+    if ! ask_yes_no "Install Node.js from $(ui_display_path "$FROM_PATH")?"; then
+      ui_info "Status" "Aborted by user."
+      exit 1
+    fi
+    staged="$RUNTIME_DIR/node.new.$$"
+    CLEANUP_DIRS+=("$staged")
+    if ! run_with_spinner "Staging & verifying Node.js from $(ui_display_path "$FROM_PATH")..." "$work/install.log" \
+      _stage_and_swap_node "$work" "$FROM_PATH" "$target_ver" "$staged"; then
+      ui_err "Node.js" "Failed to install Node.js from $(ui_display_path "$FROM_PATH")."
+      dump_log_on_error "$work/install.log"
+      exit 1
+    fi
+    ui_ok "Node.js" "installed from $(ui_display_path "$FROM_PATH") (${LAST_ELAPSED}s)"
+  else
+    auto_refresh_machinery "$work"
+    if [ -z "$target_ver" ]; then
+      target_ver="$(resolve_default_node_version || true)"
+      if [ -z "$target_ver" ]; then
+        ui_err "Node.js" "Could not determine default target Node.js version."
+        ui_hint "Pass an explicit version: ${DSH_CMD_NAME:-dsh} update node -v <X.Y.Z>"
+        exit 1
+      fi
+      if ! ver_err="$(validate_node_version "$target_ver")"; then
+        ui_err "Node.js" "Resolved default Node.js '${target_ver}' does not meet requirement (${DSH_NODE_VERSION_REQ})."
+        [ -n "$ver_err" ] && ui_hint "${ver_err#"${ver_err%%[![:space:]]*}"}"
+        exit 1
+      fi
+    fi
+
+    if [ "$current_ver" = "$target_ver" ] && [ "$FORCE" != "1" ]; then
+      ui_ok "Node.js" "already v${current_ver}"
+      printf '     %s╰%s  %sPass --force to reinstall.%s\n\n' "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
+      return 0
+    fi
+
+    ui_info "Target" "Node.js v${target_ver} (${DSH_NODE_MIRROR:-https://nodejs.org/dist})"
+    if ! ask_yes_no "Install Node.js v${target_ver} (current: ${current_ver})?"; then
+      ui_info "Status" "Aborted by user."
+      exit 1
+    fi
+
+    if ! run_with_spinner "Downloading & verifying Node.js v${target_ver}..." "$work/dl.log" \
+      _download_and_verify_node "$target_ver" "$work"; then
+      ui_err "Download" "Failed to download or verify Node.js v${target_ver}."
+      dump_log_on_error "$work/dl.log"
+      ui_hint "You can set DSH_NODE_MIRROR=<mirror> or pass --from <local-tarball>."
+      exit 1
+    fi
+    ui_ok "Verified" "node-v${target_ver}-linux-arm64.tar.xz (SHA-256 OK, ${LAST_ELAPSED}s)"
+
+    staged="$RUNTIME_DIR/node.new.$$"
+    CLEANUP_DIRS+=("$staged")
+    if ! run_with_spinner "Installing & verifying Node.js v${target_ver}..." "$work/install.log" \
+      _stage_and_swap_node "$work" "$work/node-v${target_ver}-linux-arm64.tar.xz" "$target_ver" "$staged"; then
+      ui_err "Node.js" "Failed to configure or swap Node.js v${target_ver}."
+      dump_log_on_error "$work/install.log"
+      exit 1
+    fi
+    ui_ok "Installed" "Node.js v${target_ver} (${LAST_ELAPSED}s)"
+  fi
+
+  if [ -f "$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js" ]; then
+    rewrite_launcher
+  fi
+  new_node_ver="$(local_node_version)"
+  proj_ver="$(local_project_version)"
+  dsh_ver="not installed"
+  if [ -f "$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js" ]; then
+    dsh_ver="$(local_dsh_version)"
+  fi
+
+  print_completion "$proj_ver" "Node.js v${current_ver} -> v${new_node_ver}" \
+    "dsh ${dsh_ver} · Termux arm64" "node"
+}
+
 # --- Subcommand: dsh (default) -----------------------------------------------
 
 auto_refresh_machinery() {
@@ -901,7 +1231,7 @@ cmd_dsh() {
   ui_header "Updater"
   require_runtime
 
-  local work node_ver proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary mig_warn
+  local work node_ver old_node_ver target_node_ver staged proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary mig_warn
   make_work_dir work "dsh"
 
   if ! run_with_spinner "Checking glibc Node..." "$work/node.log" configure_glibc_node "$NODE_BIN"; then
@@ -910,18 +1240,45 @@ cmd_dsh() {
     exit 1
   fi
 
+  auto_refresh_machinery "$work"
+
   node_ver="$(local_node_version)"
   if ! validate_node_version "$node_ver" >/dev/null 2>&1; then
-    ui_err "Node.js" "Installed Node.js v${node_ver} is below requirement (^24.22.3 || >=26.13.1)."
-    ui_hint "Reinstall with the latest release or run: bash scripts/install-node.sh"
-    exit 1
+    ui_warn "Node.js" "Installed Node.js v${node_ver} does not meet requirement (${DSH_NODE_VERSION_REQ})."
+    target_node_ver="$(resolve_default_node_version || true)"
+    if [ -z "$target_node_ver" ] || ! validate_node_version "$target_node_ver" >/dev/null 2>&1; then
+      ui_err "Node.js" "Installed Node.js v${node_ver} does not meet requirement (${DSH_NODE_VERSION_REQ})."
+      ui_hint "Upgrade manually with: ${DSH_CMD_NAME:-dsh} update node -v <X.Y.Z>"
+      exit 1
+    fi
+    if ! ask_yes_no "Upgrade Node.js v${node_ver} -> v${target_node_ver} first?"; then
+      ui_err "Node.js" "Node.js ${DSH_NODE_VERSION_REQ} is required to update dsh."
+      ui_hint "Run '${DSH_CMD_NAME:-dsh} update node' or reinstall from the latest release."
+      exit 1
+    fi
+    old_node_ver="$node_ver"
+    if ! run_with_spinner "Downloading & verifying Node.js v${target_node_ver}..." "$work/node-dl.log" \
+      _download_and_verify_node "$target_node_ver" "$work"; then
+      ui_err "Node.js" "Failed to download or verify Node.js v${target_node_ver}."
+      dump_log_on_error "$work/node-dl.log"
+      ui_hint "Try again with DSH_NODE_MIRROR=<mirror> or '${DSH_CMD_NAME:-dsh} update node --from <tarball>'."
+      exit 1
+    fi
+    staged="$RUNTIME_DIR/node.new.$$"
+    CLEANUP_DIRS+=("$staged")
+    if ! run_with_spinner "Installing & verifying Node.js v${target_node_ver}..." "$work/node-install.log" \
+      _stage_and_swap_node "$work" "$work/node-v${target_node_ver}-linux-arm64.tar.xz" "$target_node_ver" "$staged"; then
+      ui_err "Node.js" "Failed to configure or swap Node.js v${target_node_ver}."
+      dump_log_on_error "$work/node-install.log"
+      exit 1
+    fi
+    node_ver="$(local_node_version)"
+    ui_ok "Node.js" "v${old_node_ver} -> v${node_ver}"
   fi
 
   proj_ver="$(local_project_version)"
   current_ver="$(local_dsh_version)"
   ui_info "Installed" "dsh ${current_ver} (dsh-termux v${proj_ver} · Node v${node_ver})"
-
-  auto_refresh_machinery "$work"
 
   run_with_spinner "Querying npm registry for @deepseek-ai/dsh..." "$work/tags.json" \
     fetch_dist_tags_json || true
@@ -1028,6 +1385,7 @@ cmd_dsh() {
 
 case "$SUBCMD" in
   check)   cmd_check ;;
+  node)    cmd_node ;;
   patches) cmd_patches ;;
   dsh)     cmd_dsh ;;
 esac

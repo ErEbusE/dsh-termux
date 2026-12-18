@@ -181,7 +181,7 @@ cmd_install() {
   cp "$BASE_DIR/scripts/update.sh" "$STAGING_DIR/scripts/"
   rm -rf "$STAGING_DIR/patches"
   cp -R "$BASE_DIR/patches" "$STAGING_DIR/patches"
-  cp "$BASE_DIR/VERSION" "$STAGING_DIR/VERSION"
+  cp "$BASE_DIR/VERSION" "$BASE_DIR/NODE_VERSION" "$STAGING_DIR/"
 
   write_staging_wrapper "$wrapper" "$node_bin" "$dsh_bin" "$STAGING_HOME" "$STAGING_DIR/scripts/update.sh"
   mkdir -p "$BIN_DIR"

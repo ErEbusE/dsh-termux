@@ -249,7 +249,7 @@ DSH_PATCH_SET=(
   # 1. Ancestor-durability walk fsyncs up to "/" (/data/data is EACCES for the
   #    app uid); treat unreadable ancestors as the durability boundary.
   # 2. publishStagedObject + publishImmutableAlias publish via link(); fall
-  #    back to rename() / copy on platform link denial. See PATCHES.md, Patch 7.
+  #    back to rename() / copy on platform link denial. See PATCHES.md §2.
   "dsh-attachment-local-durable-walk.patch:dsh-attachment-local/lib/index.js:dsh-termux-att-durability"
   "dsh-attachment-local-link-fallback.patch:dsh-attachment-local/lib/index.js:dsh-termux-att-link-rename-015:await link(staged.path, target)"
   # Persistent bash PTY backend (dsh-terminal-bash): Termux has no /bin/bash

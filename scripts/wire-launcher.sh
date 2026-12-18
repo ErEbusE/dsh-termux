@@ -1,6 +1,6 @@
 #!/data/data/com.termux/files/usr/bin/bash
-# wire-launcher.sh — install the `dsh` launcher wrapper + opener and optionally
-# start the dsh browser UI.
+# wire-launcher.sh — install the `dsh` launcher wrapper + opener, symlink, and
+# conditional shell PATH guard.
 #
 # This script:
 #   - writes the `dsh` launcher wrapper into $RUNTIME_DIR/bin/dsh (execs the
@@ -21,11 +21,9 @@ source "$BASE_DIR/lib/common.sh"
 RUNTIME_DIR="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
 NODE_BIN="$RUNTIME_DIR/node/bin/node"
 APP_DIR="${DSH_APP_DIR:-$RUNTIME_DIR/app}"
-PORT="${DSH_WEB_PORT:-${PORT:-3080}}"
-HOST="${HOST:-127.0.0.1}"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
 
-echo "==> [wire-launcher] Preparing dsh wrapper + web launch"
+echo "==> [wire-launcher] Wiring dsh launcher & shell PATH"
 
 if [ ! -x "$NODE_BIN" ]; then
   echo "!! glibc Node not found. Run: bash scripts/install-node.sh" >&2
@@ -83,15 +81,6 @@ else
   fi
 fi
 
-echo "    NOTE: start a new shell (or 'source $RC_DISPLAY') so 'dsh' resolves."
-echo "    You can now run:  dsh --version   /   dsh web   /   dsh --profile headless ..."
-
-# --- Launch web -------------------------------------------------------------
-if ask_yes_no "Start dsh web now on ${HOST}:${PORT}?"; then
-  cd "$APP_DIR"
-  echo "==> Starting dsh web at http://${HOST}:${PORT} ..."
-  echo "    (Keep Termux in the foreground: Android blocks activity launches"
-  echo "     from a background app, which would swallow the browser handoff.)"
-  exec "$WRAPPER" web --host "$HOST" --port "$PORT"
-fi
+echo "    NOTE: start a new shell (or 'exec \$SHELL') so 'dsh' resolves."
+echo "    You can now run:  dsh --version   /   dsh web --port 3080"
 echo "==> [wire-launcher] Done."

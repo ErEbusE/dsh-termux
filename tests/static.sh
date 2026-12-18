@@ -121,7 +121,7 @@ if grep -qv '^#' <<< "$win"; then
   echo "FAIL: non-comment lines inside help-begin/help-end in $f" >&2
   exit 1
 fi
-for flag in patches check -t --tag -v --version -y --yes --from --force -h --help; do
+for flag in node patches check -t --tag -v --version -y --yes --from --force -h --help; do
   grep -qF -- "$flag" <<< "$win" \
     || { echo "FAIL: help block in $f does not document $flag" >&2; exit 1; }
 done
@@ -133,7 +133,7 @@ echo "OK: updater help sentinels & flags"
 
 # 6. Patch-set packer members (packaging/build-patchset.sh --list)
 list_out="$(bash packaging/build-patchset.sh --list)"
-for m in lib/common.sh lib/patches.sh scripts/update.sh VERSION; do
+for m in lib/common.sh lib/patches.sh scripts/update.sh VERSION NODE_VERSION; do
   grep -qx "$m" <<< "$list_out" || { echo "FAIL: $m missing from build-patchset.sh --list" >&2; exit 1; }
 done
 grep -q '^patches/.*\.patch$' <<< "$list_out" \

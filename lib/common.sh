@@ -88,7 +88,11 @@ validate_abs_path() {
   return 0
 }
 
-# Semantic version X.Y.Z matching dsh 0.2.3+ engines: ^24.22.3 || >=26.13.1.
+# Supported Node.js version range (dsh 0.2.3+ engines + CVE-2026-143945 floor
+# for the 26.x line: JSON.parse() V8 UAF affects 26.x < 26.15.1; 24.x unaffected).
+DSH_NODE_VERSION_REQ="^24.22.3 || >=26.15.1"
+
+# Semantic version X.Y.Z matching DSH_NODE_VERSION_REQ (^24.22.3 || >=26.15.1).
 validate_node_version() {
   local v="${1#v}"
   if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
@@ -102,13 +106,13 @@ validate_node_version() {
       return 0
     fi
   elif [ "$major" -eq 26 ]; then
-    if [ "$minor" -gt 13 ] || { [ "$minor" -eq 13 ] && [ "$patch" -ge 1 ]; }; then
+    if [ "$minor" -gt 15 ] || { [ "$minor" -eq 15 ] && [ "$patch" -ge 1 ]; }; then
       return 0
     fi
   elif [ "$major" -gt 26 ]; then
     return 0
   fi
-  echo "   (dsh requires Node ^24.22.3 || >=26.13.1; you entered ${v})"
+  echo "   (dsh-termux requires Node ${DSH_NODE_VERSION_REQ}; you entered ${v})"
   return 1
 }
 

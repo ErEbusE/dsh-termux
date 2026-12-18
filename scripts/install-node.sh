@@ -19,6 +19,12 @@ RUNTIME_DIR="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
 # Node 版本单一事实源: 仓库根 NODE_VERSION 文件 (DSH_NODE_VERSION 仍可覆盖)。
 NODE_VERSION="${DSH_NODE_VERSION:-$(tr -d '[:space:]' < "$BASE_DIR/NODE_VERSION" 2>/dev/null || true)}"
 [ -n "$NODE_VERSION" ] || { echo "!! NODE_VERSION file missing/empty at $BASE_DIR/NODE_VERSION" >&2; exit 1; }
+if ! node_ver_err="$(validate_node_version "$NODE_VERSION")"; then
+  echo "!! Unsupported Node.js version '${NODE_VERSION}' (required: ${DSH_NODE_VERSION_REQ})." >&2
+  [ -n "$node_ver_err" ] && echo "$node_ver_err" >&2
+  exit 1
+fi
+NODE_VERSION="${NODE_VERSION#v}"
 NODE_ROOT="$RUNTIME_DIR/node"
 NODE_BIN="$NODE_ROOT/bin/node"
 TARBALL="node-v${NODE_VERSION}-linux-arm64"

@@ -33,6 +33,8 @@ set -euo pipefail
 
 BASE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PATCHES="$BASE_DIR/patches"
+# shellcheck source=../lib/common.sh
+source "$BASE_DIR/lib/common.sh"
 # shellcheck source=../lib/patches.sh
 source "$BASE_DIR/lib/patches.sh"
 
@@ -40,6 +42,12 @@ RUNTIME_DIR="${DSH_RUNTIME_DIR:-$BASE_DIR/dsh-termux}"
 # Node 版本单一事实源: 仓库根 NODE_VERSION 文件 (DSH_NODE_VERSION 仍可覆盖)。
 NODE_VERSION="${DSH_NODE_VERSION:-$(tr -d '[:space:]' < "$BASE_DIR/NODE_VERSION" 2>/dev/null || true)}"
 [ -n "$NODE_VERSION" ] || { echo "!! NODE_VERSION file missing/empty at $BASE_DIR/NODE_VERSION" >&2; exit 1; }
+if ! node_ver_err="$(validate_node_version "$NODE_VERSION")"; then
+  echo "!! Unsupported Node.js version '${NODE_VERSION}' (required: ${DSH_NODE_VERSION_REQ})." >&2
+  [ -n "$node_ver_err" ] && echo "$node_ver_err" >&2
+  exit 1
+fi
+NODE_VERSION="${NODE_VERSION#v}"
 # dsh 目标 spec 单一事实源: 仓库根 DSH_VERSION 文件 (DSH_DSH_VERSION 仍可覆盖)。
 DSH_VERSION_FILE="$(tr -d '[:space:]' < "$BASE_DIR/DSH_VERSION" 2>/dev/null || true)"
 DSH_VERSION="${DSH_DSH_VERSION:-${DSH_VERSION_FILE:-@deepseek-ai/dsh@latest}}"

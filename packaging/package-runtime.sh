@@ -47,6 +47,7 @@ if [ "$phase" = stage ]; then
   rm -rf "$RT/patches"
   cp -R patches "$RT/patches"
   cp VERSION "$RT/VERSION"
+  cp NODE_VERSION "$RT/NODE_VERSION"
 
   # Android SELinux denies link(2) at extract time: drop stray native build
   # intermediates, dereference hard links, and refuse to ship any link entry.
@@ -54,7 +55,7 @@ if [ "$phase" = stage ]; then
     \( -name obj.target -o -name obj -o -name .deps \) -prune \
     -exec rm -rf {} + 2>/dev/null || true
 
-  tar --hard-dereference -czf "$ARCHIVE" -C "$RT" node app lib scripts patches install.sh VERSION
+  tar --hard-dereference -czf "$ARCHIVE" -C "$RT" node app lib scripts patches install.sh VERSION NODE_VERSION
   LIST="$(tar -tvf "$ARCHIVE")"
   if grep -q ' link to ' <<< "$LIST"; then
     echo "!! runtime tarball contains hard-link entries (Android cannot extract them):" >&2
@@ -86,6 +87,7 @@ if [ "$phase" = verify ]; then
     lib/patches.sh
     scripts/update.sh
     VERSION
+    NODE_VERSION
   )
   # shellcheck source=../lib/patches.sh
   source "$REPO/lib/patches.sh"
@@ -140,6 +142,7 @@ test -f "$T/prefix/dsh-termux/install.sh"
 test -f "$T/prefix/dsh-termux/lib/common.sh"
 test -f "$T/prefix/dsh-termux/lib/patches.sh"
 test -f "$T/prefix/dsh-termux/scripts/update.sh"
+test -f "$T/prefix/dsh-termux/NODE_VERSION"
 test -x "$T/prefix/dsh-termux/bin/dsh-open"
 grep -q '^exec ".*node/bin/node" --expose-internals ".*bin\.js" "\$@"' \
   "$T/prefix/dsh-termux/bin/dsh"

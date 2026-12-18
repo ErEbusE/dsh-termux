@@ -56,7 +56,7 @@ if [ "$MODE" = "interaction" ]; then
   echo "==> Configure environment (Enter accepts the default)"
   ask_input DSH_RUNTIME_DIR "Runtime dir (space-free absolute path)" \
     "$DEF_RUNTIME_DIR" validate_abs_path
-  ask_input DSH_NODE_VERSION "Node.js version (^24.22.3 || >=26.13.1)" \
+  ask_input DSH_NODE_VERSION "Node.js version (${DSH_NODE_VERSION_REQ})" \
     "$DEF_NODE_VERSION" validate_node_version
   ask_input DSH_APP_DIR "App dir (empty = \$DSH_RUNTIME_DIR/app)" \
     "$DEF_APP_DIR" validate_abs_path
@@ -70,6 +70,13 @@ else
   DSH_WEB_PORT="$DEF_PORT"
   DSH_BIN_DIR="$DEF_BIN_DIR"
 fi
+
+if ! node_ver_err="$(validate_node_version "$DSH_NODE_VERSION")"; then
+  echo "!! Unsupported DSH_NODE_VERSION '${DSH_NODE_VERSION}' (required: ${DSH_NODE_VERSION_REQ})." >&2
+  [ -n "$node_ver_err" ] && echo "$node_ver_err" >&2
+  exit 1
+fi
+DSH_NODE_VERSION="${DSH_NODE_VERSION#v}"
 
 # Normalize empty app dir to <runtime>/app.
 DSH_APP_DIR="${DSH_APP_DIR:-$DSH_RUNTIME_DIR/app}"
@@ -104,7 +111,7 @@ cp "$BASE_DIR/lib/common.sh" "$BASE_DIR/lib/patches.sh" "$DSH_RUNTIME_DIR/lib/"
 cp "$BASE_DIR/scripts/update.sh" "$DSH_RUNTIME_DIR/scripts/"
 rm -rf "$DSH_RUNTIME_DIR/patches"
 cp -R "$BASE_DIR/patches" "$DSH_RUNTIME_DIR/patches"
-cp "$BASE_DIR/VERSION" "$DSH_RUNTIME_DIR/VERSION"
+cp "$BASE_DIR/VERSION" "$BASE_DIR/NODE_VERSION" "$DSH_RUNTIME_DIR/"
 echo "    Updater bundled: $DSH_RUNTIME_DIR/scripts/update.sh"
 echo "    Patch set:       $DSH_RUNTIME_DIR/patches ($(set -- "$DSH_RUNTIME_DIR"/patches/*.patch; [ -e "$1" ] && echo "$#" || echo 0) patches, project $(cat "$DSH_RUNTIME_DIR/VERSION"))"
 

@@ -26,6 +26,7 @@
 #   scripts/update.sh
 #   patches/*.patch
 #   VERSION
+#   NODE_VERSION
 # help-end
 set -euo pipefail
 
@@ -59,7 +60,7 @@ while [ $# -gt 0 ]; do
 done
 
 ROOT="$(cd "$ROOT" && pwd)" || fail "source root not found"
-for f in lib/common.sh lib/patches.sh scripts/update.sh VERSION; do
+for f in lib/common.sh lib/patches.sh scripts/update.sh VERSION NODE_VERSION; do
   [ -f "$ROOT/$f" ] || fail "missing $f under $ROOT"
 done
 compgen -G "$ROOT/patches/*.patch" >/dev/null || fail "no patches/*.patch under $ROOT"
@@ -84,7 +85,7 @@ done
 if [ "$LIST_ONLY" = 1 ]; then
   printf '%s\n' lib/common.sh lib/patches.sh scripts/update.sh
   for p in "$ROOT"/patches/*.patch; do printf 'patches/%s\n' "$(basename "$p")"; done
-  printf '%s\n' VERSION
+  printf '%s\n' VERSION NODE_VERSION
   exit 0
 fi
 
@@ -99,7 +100,8 @@ cp "$ROOT/lib/common.sh" "$ROOT/lib/patches.sh" "$stage/lib/"
 cp "$ROOT/scripts/update.sh" "$stage/scripts/"
 cp -R "$ROOT/patches" "$stage/patches"
 cp "$ROOT/VERSION" "$stage/VERSION"
-tar -czf "$OUT" -C "$stage" lib scripts patches VERSION
+cp "$ROOT/NODE_VERSION" "$stage/NODE_VERSION"
+tar -czf "$OUT" -C "$stage" lib scripts patches VERSION NODE_VERSION
 
 echo "==> packed $OUT ($(tar -tzf "$OUT" | grep -c '') members)"
 tar -tzf "$OUT" | sed 's/^/    /'

@@ -74,20 +74,35 @@ if PATH="$WDIR/stub:$PATH" sh "$opener" >/dev/null 2>&1; then
 fi
 echo "OK: opener dispatches URLs to termux-open-url and paths to termux-open"
 
-# --- 3. Node version validator (^24.22.3 || >=26.13.1) ----------------------
+# --- 3. Node version validator (^24.22.3 || >=26.15.1) ----------------------
+[ "$DSH_NODE_VERSION_REQ" = "^24.22.3 || >=26.15.1" ] \
+  || fail "unexpected DSH_NODE_VERSION_REQ: '$DSH_NODE_VERSION_REQ'"
 NODE_PIN="$(tr -d '[:space:]' < "$REPO/NODE_VERSION")"
 validate_node_version "$NODE_PIN" >/dev/null || fail "NODE_VERSION '$NODE_PIN' failed validate_node_version"
-validate_node_version "24.22.3" >/dev/null || fail "24.22.3 should pass"
-validate_node_version "24.23.0" >/dev/null || fail "24.23.0 should pass"
-validate_node_version "26.13.1" >/dev/null || fail "26.13.1 should pass"
-validate_node_version "26.14.0" >/dev/null || fail "26.14.0 should pass"
-validate_node_version "27.0.0"  >/dev/null || fail "27.0.0 should pass"
-for bad in "22.20.0" "24.9.0" "24.22.2" "25.0.0" "26.13.0" "20.19.0" "abc" "24.23"; do
+for good in "24.22.3" "24.23.0" "26.15.1" "v26.15.1" "26.16.0" "27.0.0"; do
+  validate_node_version "$good" >/dev/null || fail "'$good' should pass validate_node_version"
+done
+for bad in "22.20.0" "24.9.0" "24.22.2" "25.0.0" "26.13.0" "26.13.1" "26.14.0" "26.15.0" "v26.15.0" "27.0.0-alpha.0.3.0" "20.19.0" "abc" "24.23"; do
   if validate_node_version "$bad" >/dev/null 2>&1; then
     fail "validate_node_version unexpectedly accepted '$bad'"
   fi
 done
-echo "OK: validate_node_version (^24.22.3 || >=26.13.1, NODE_VERSION=$NODE_PIN)"
+echo "OK: validate_node_version ($DSH_NODE_VERSION_REQ, NODE_VERSION=$NODE_PIN)"
+
+# --- 3b. Entrypoint guards reject vulnerable DSH_NODE_VERSION=26.15.0 -------
+assert_node_guard_rejects() {
+  local label="$1"; shift
+  local rc=0 err=""
+  err="$(DSH_NODE_VERSION="26.15.0" "$@" 2>&1 >/dev/null)" || rc=$?
+  [ "$rc" -ne 0 ] || fail "$label unexpectedly accepted DSH_NODE_VERSION=26.15.0"
+  grep -qF "$DSH_NODE_VERSION_REQ" <<< "$err" \
+    || fail "$label refusal missing requirement ($DSH_NODE_VERSION_REQ): $err"
+}
+assert_node_guard_rejects "install-node.sh" bash "$REPO/scripts/install-node.sh"
+assert_node_guard_rejects "setup.sh -y" bash "$REPO/scripts/setup.sh" -y
+assert_node_guard_rejects "setup.sh --interaction -y" bash "$REPO/scripts/setup.sh" --interaction -y
+assert_node_guard_rejects "build-runtime.sh" bash "$REPO/packaging/build-runtime.sh"
+echo "OK: install/setup/build entrypoints reject vulnerable DSH_NODE_VERSION=26.15.0"
 
 # --- 4. SemVer comparator, support floor, spec & dist-tag helpers -----------
 assert_cmp() {
@@ -393,6 +408,35 @@ PATH="$M_TOOLS:$PATH" HOME="$M_HOME2" TMPDIR="$TMP" DSH_SHELL="/usr/bin/bash" GL
 [ ! -e "$M_HOME2/.bashrc" ] || fail "--no-modify-path unexpectedly created .bashrc"
 echo "OK: packaging/install.sh offline mock E2E (pipe mode, conditional PATH, idempotent, --no-modify-path)"
 
+# --- 10b. scripts/wire-launcher.sh exits 0 under DSH_ASSUME_YES=1 -----------
+WL_RT="$TMP/wl-rt"
+WL_HOME="$TMP/wl-home"
+WL_BIN="$WL_HOME/.local/bin"
+mkdir -p \
+  "$WL_RT/node/bin" "$WL_RT/scripts" \
+  "$WL_RT/app/node_modules/@deepseek-ai/dsh/lib" \
+  "$WL_HOME"
+cat > "$WL_RT/node/bin/node" <<'WLNODE'
+#!/bin/sh
+echo "wire-launcher.sh unexpectedly invoked node: $*" >&2
+exit 99
+WLNODE
+chmod +x "$WL_RT/node/bin/node"
+printf '// mock dsh\n' > "$WL_RT/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
+printf '#!/bin/sh\nexit 0\n' > "$WL_RT/scripts/update.sh"
+
+PATH="$M_TOOLS:$PATH" HOME="$WL_HOME" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_SHELL="/usr/bin/bash" DSH_RUNTIME_DIR="$WL_RT" DSH_BIN_DIR="$WL_BIN" \
+  DSH_ASSUME_YES=1 bash "$REPO/scripts/wire-launcher.sh" < /dev/null >/dev/null
+[ -x "$WL_RT/bin/dsh" ] || fail "wire-launcher.sh did not create wrapper"
+[ -x "$WL_RT/bin/dsh-open" ] || fail "wire-launcher.sh did not create dsh-open"
+[ -L "$WL_BIN/dsh" ] && [ "$(readlink "$WL_BIN/dsh")" = "$WL_RT/bin/dsh" ] \
+  || fail "wire-launcher.sh symlink mismatch"
+grep -qF '# dsh-termux' "$WL_HOME/.bashrc" || fail "wire-launcher.sh .bashrc missing # dsh-termux"
+# shellcheck disable=SC2016
+grep -qF 'case ":$PATH:" in' "$WL_HOME/.bashrc" || fail "wire-launcher.sh .bashrc missing conditional PATH guard"
+echo "OK: scripts/wire-launcher.sh exits 0 under DSH_ASSUME_YES=1 without launching dsh web"
+
 # --- 11. scripts/update.sh offline mock E2E (check, patches, floor guard) ----
 U_RT="$TMP/upd-rt"
 U_FROM="$TMP/upd-from"
@@ -426,11 +470,13 @@ awk '
   !in_set { print }
 ' "$REPO/lib/patches.sh" > "$U_FROM/lib/patches.sh"
 printf '9.9.9-test\n' > "$U_FROM/VERSION"
+cp "$REPO/NODE_VERSION" "$U_FROM/NODE_VERSION"
 
 cp "$U_FROM/lib/common.sh" "$U_FROM/lib/patches.sh" "$U_RT/lib/"
 cp "$U_FROM/scripts/update.sh" "$U_RT/scripts/"
 cp "$U_FROM/patches/mock-fix.patch" "$U_RT/patches/"
 cp "$U_FROM/VERSION" "$U_RT/VERSION"
+cp "$U_FROM/NODE_VERSION" "$U_RT/NODE_VERSION"
 
 cat > "$U_RT/node/bin/node" <<'UNODE'
 #!/bin/sh
@@ -456,6 +502,7 @@ printf 'https://github.com/ErEbusE/dsh-termux/releases/tag/v9.9.9-test'
 UCURL
 chmod +x "$U_TOOLS/curl"
 cp "$M_TOOLS/patchelf" "$U_TOOLS/patchelf"
+cp "$M_TOOLS/uname" "$U_TOOLS/uname"
 
 # 11a. update.sh check (read-only status panel)
 u_check_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
@@ -463,6 +510,7 @@ u_check_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   bash "$U_RT/scripts/update.sh" check)"
 grep -qF 'v9.9.9-test' <<< "$u_check_out" || fail "update.sh check missing v9.9.9-test: $u_check_out"
 grep -qF 'up to date' <<< "$u_check_out" || fail "update.sh check missing up to date: $u_check_out"
+grep -qF "$DSH_NODE_VERSION_REQ" <<< "$u_check_out" || fail "update.sh check missing Node requirement ($DSH_NODE_VERSION_REQ): $u_check_out"
 grep -qF '0.3.0-test' <<< "$u_check_out" || fail "update.sh check missing 0.3.0-test: $u_check_out"
 grep -qF '(installed)' <<< "$u_check_out" || fail "update.sh check missing (installed) badge: $u_check_out"
 
@@ -538,7 +586,7 @@ for arg in ("-h", "help"):
     assert "\x1b[38;2;" in raw, f"update.sh {arg} missing TrueColor ANSI"
     assert "Updater Help" in plain, f"update.sh {arg} missing Updater Help header"
     assert "\n# " not in plain, f"update.sh {arg} leaked raw comment prefix"
-    for tok in ("patches", "check", "--tag", "--version", "--from", "--force"):
+    for tok in ("node", "patches", "check", "--tag", "--version", "--from", "--force"):
         assert tok in plain, f"update.sh {arg} missing {tok}"
 
 rc, raw, plain = run_tty(["bash", inst, "-h"])
@@ -591,4 +639,177 @@ assert rc != 0, "expected floor refusal non-zero exit"
 assert "\x1b[38;2;250;66;62m" in raw, "floor refusal missing TrueColor red"
 assert "✕" in plain and "│" in plain and floor in plain, f"unexpected floor refusal output: {plain}"
 PY
-echo "OK: scripts/update.sh offline mock E2E (check, patches --from, floor guard, staging isolation, TTY help & errors)"
+
+# 11g. Vulnerable Node.js v26.15.0 + `update node` (offline --from, SHA-256, auto-upgrade)
+U_RT_VULN="$TMP/upd-rt-vuln"
+cp -R "$U_RT" "$U_RT_VULN"
+sed -i 's/echo "v24.23.0"/echo "v26.15.0"/' "$U_RT_VULN/node/bin/node"
+chmod +x "$U_RT_VULN/node/bin/node"
+
+u_vuln_check="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT_VULN/scripts/update.sh" check)"
+grep -qF 'v26.15.0' <<< "$u_vuln_check" || fail "update.sh check missing v26.15.0: $u_vuln_check"
+grep -qF 'unsupported' <<< "$u_vuln_check" || fail "update.sh check missing unsupported badge: $u_vuln_check"
+grep -qF "$DSH_NODE_VERSION_REQ" <<< "$u_vuln_check" || fail "update.sh check missing Node requirement: $u_vuln_check"
+
+python3 - "$U_RT_VULN/scripts/update.sh" "$U_RT_VULN" "$U_BIN" "$U_TOOLS:$PATH" "$M_GLIBC" "$TMP" "$DSH_NODE_VERSION_REQ" <<'PY' || fail "PTY vulnerable Node check failed"
+import os, pty, re, subprocess, sys
+
+upd, rt, bdir, path_env, glibc, tmpdir, req = sys.argv[1:]
+ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+m, s = pty.openpty()
+env = os.environ.copy()
+env.update({
+    "PATH": path_env, "GLIBC_PREFIX": glibc, "TMPDIR": tmpdir,
+    "DSH_RUNTIME_DIR": rt, "DSH_BIN_DIR": bdir,
+    "TERM": "xterm-256color", "COLORTERM": "truecolor", "COLUMNS": "80",
+})
+env.pop("NO_COLOR", None)
+p = subprocess.Popen(["bash", upd, "check"], stdin=s, stdout=s, stderr=s, env=env)
+os.close(s)
+buf = []
+while True:
+    try:
+        d = os.read(m, 4096)
+        if not d: break
+        buf.append(d)
+    except OSError:
+        break
+os.close(m)
+rc = p.wait()
+raw = b"".join(buf).decode("utf-8", errors="replace")
+plain = ansi_re.sub("", raw)
+assert rc == 0, f"update.sh check rc={rc}"
+assert "\x1b[38;2;250;66;62m" in raw, "update.sh check missing TrueColor red for vulnerable Node"
+assert "✕" in plain and "v26.15.0" in plain and "unsupported" in plain and req in plain, f"unexpected output: {plain}"
+PY
+
+# Interactive decline on vulnerable Node exits non-zero and leaves Node untouched
+u_decl_rc=0
+u_decl_err="$(printf 'n\n' | PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_RT_VULN/scripts/update.sh" 2>&1 >/dev/null)" || u_decl_rc=$?
+[ "$u_decl_rc" -ne 0 ] || fail "update.sh unexpectedly proceeded after declining Node upgrade"
+grep -qF "$DSH_NODE_VERSION_REQ" <<< "$u_decl_err" || fail "update.sh decline missing requirement: $u_decl_err"
+
+# `update node -v 26.15.0 -y` refused upfront before download
+u_node_bad_rc=0
+u_node_bad_err="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_RT_VULN/scripts/update.sh" node -v 26.15.0 -y 2>&1 >/dev/null)" || u_node_bad_rc=$?
+[ "$u_node_bad_rc" -ne 0 ] || fail "update.sh node -v 26.15.0 unexpectedly succeeded"
+grep -qF "$DSH_NODE_VERSION_REQ" <<< "$u_node_bad_err" || fail "update.sh node refusal missing requirement: $u_node_bad_err"
+
+# Build mock Node .tar.xz archives (vulnerable 26.15.0, valid 26.15.1, valid 24.23.0)
+make_mock_node_tarball() {
+  local ver="$1" out="$2"
+  local stage="$TMP/mock-node-stage-$ver"
+  rm -rf "$stage"
+  mkdir -p "$stage/node-v${ver}-linux-arm64/bin" "$stage/node-v${ver}-linux-arm64/lib/node_modules/npm/bin"
+  : > "$stage/node-v${ver}-linux-arm64/lib/node_modules/npm/bin/npm-cli.js"
+  cat > "$stage/node-v${ver}-linux-arm64/bin/node" <<MNODE
+#!/bin/sh
+if [ "\${1:-}" = "--version" ]; then
+  echo "v${ver}"
+elif [ "\${1:-}" = "--expose-internals" ]; then
+  echo "0.3.0-test"
+elif [ "\${1:-}" = "-e" ]; then
+  if [ "\${2:-}" = "process.exit(0)" ]; then
+    exit 0
+  elif [ "\$#" -ge 4 ]; then
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=d.get(sys.argv[2]); print(v) if isinstance(v,str) else None' "\$3" "\$4"
+  else
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); [print(f"{k}\t{v}") for k,v in d.items()]' "\$3"
+  fi
+elif [ "\${2:-}" = "view" ]; then
+  printf '{"latest":"0.3.0-test","next":"0.3.0-rc.3"}\n'
+fi
+MNODE
+  chmod +x "$stage/node-v${ver}-linux-arm64/bin/node"
+  tar -cJf "$out" -C "$stage" "node-v${ver}-linux-arm64"
+}
+
+MOCK_NODE_VULN_TAR="$TMP/node-v26.15.0-linux-arm64.tar.xz"
+MOCK_NODE_26_TAR="$TMP/node-v26.15.1-linux-arm64.tar.xz"
+MOCK_NODE_24_TAR="$TMP/node-v24.23.0-linux-arm64.tar.xz"
+make_mock_node_tarball "26.15.0" "$MOCK_NODE_VULN_TAR"
+make_mock_node_tarball "26.15.1" "$MOCK_NODE_26_TAR"
+make_mock_node_tarball "24.23.0" "$MOCK_NODE_24_TAR"
+
+# Offline `--from` with vulnerable 26.15.0 tarball must fail and preserve existing v24.23.0
+u_from_bad_rc=0
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT/scripts/update.sh" node --from "$MOCK_NODE_VULN_TAR" -y >/dev/null 2>&1 || u_from_bad_rc=$?
+[ "$u_from_bad_rc" -ne 0 ] || fail "update.sh node --from vulnerable tarball unexpectedly succeeded"
+[ "$("$U_RT/node/bin/node" --version)" = "v24.23.0" ] || fail "failed --from modified existing Node binary"
+
+# Offline `--from` with valid 26.15.1 tarball succeeds and replaces Node
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT_VULN/scripts/update.sh" node --from "$MOCK_NODE_26_TAR" -y >/dev/null
+[ "$("$U_RT_VULN/node/bin/node" --version)" = "v26.15.1" ] || fail "update.sh node --from did not install v26.15.1"
+
+# Online mirror + SHA-256 verification (mismatch preserves existing; valid auto-upgrades in `update -y`)
+MOCK_MIRROR="$TMP/mock-node-mirror"
+mkdir -p "$MOCK_MIRROR/v24.23.0"
+cp "$MOCK_NODE_24_TAR" "$MOCK_MIRROR/v24.23.0/node-v24.23.0-linux-arm64.tar.xz"
+printf '%064d  node-v24.23.0-linux-arm64.tar.xz\n' 0 > "$MOCK_MIRROR/v24.23.0/SHASUMS256.txt"
+
+cat > "$U_TOOLS/curl" <<MCURL
+#!/bin/sh
+out=""
+url=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -o) out="\$2"; shift ;;
+    http://*|https://*) url="\$1" ;;
+  esac
+  shift
+done
+case "\$url" in
+  https://mock-mirror.test/*)
+    rel="\${url#https://mock-mirror.test/}"
+    if [ -n "\$out" ]; then
+      cp "$MOCK_MIRROR/\$rel" "\$out"
+    else
+      cat "$MOCK_MIRROR/\$rel"
+    fi
+    ;;
+  *)
+    printf 'https://github.com/ErEbusE/dsh-termux/releases/tag/v9.9.9-test'
+    ;;
+esac
+MCURL
+chmod +x "$U_TOOLS/curl"
+
+u_sha_rc=0
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  DSH_NODE_MIRROR="https://mock-mirror.test" \
+  bash "$U_RT_VULN/scripts/update.sh" node -v 24.23.0 -y >/dev/null 2>&1 || u_sha_rc=$?
+[ "$u_sha_rc" -ne 0 ] || fail "update.sh node accepted bad SHA-256 checksum"
+[ "$("$U_RT_VULN/node/bin/node" --version)" = "v26.15.1" ] || fail "bad SHA-256 modified existing Node binary"
+
+# Write valid SHA-256, reset U_RT_VULN back to vulnerable v26.15.0, and verify `update -v 0.1.0 -y` auto-upgrades Node first
+good_sha="$(sha256sum "$MOCK_MIRROR/v24.23.0/node-v24.23.0-linux-arm64.tar.xz" | awk '{print $1}')"
+printf '%s  node-v24.23.0-linux-arm64.tar.xz\n' "$good_sha" > "$MOCK_MIRROR/v24.23.0/SHASUMS256.txt"
+sed -i 's/echo "v26.15.1"/echo "v26.15.0"/' "$U_RT_VULN/node/bin/node"
+chmod +x "$U_RT_VULN/node/bin/node"
+
+u_auto_rc=0
+u_auto_err="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  DSH_NODE_MIRROR="https://mock-mirror.test" \
+  bash "$U_RT_VULN/scripts/update.sh" -v 0.1.0 -y 2>&1 >/dev/null)" || u_auto_rc=$?
+[ "$u_auto_rc" -ne 0 ] || fail "update.sh -v 0.1.0 -y should stop at dsh floor after upgrading Node"
+[ "$("$U_RT_VULN/node/bin/node" --version)" = "v24.23.0" ] || fail "update.sh -y did not auto-upgrade vulnerable Node to v24.23.0"
+grep -qF "$DSH_NPM_SUPPORT_FLOOR" <<< "$u_auto_err" || fail "update.sh did not proceed to dsh floor check after Node upgrade: $u_auto_err"
+
+# Already-current `update node -v 24.23.0 -y` skips cleanly
+u_node_same="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_RT_VULN/scripts/update.sh" node -v 24.23.0 -y)"
+grep -qF 'already v24.23.0' <<< "$u_node_same" || fail "update.sh node should report already v24.23.0: $u_node_same"
+echo "OK: scripts/update.sh offline mock E2E (check, patches --from, node --from/SHA-256/auto-upgrade, floor guard, staging isolation, TTY help & errors)"
