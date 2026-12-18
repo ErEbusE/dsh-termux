@@ -780,3 +780,82 @@ dsh_ensure_path_in_rc() {
   DSH_PATH_STATUS="added"
   return 0
 }
+
+# --- Atomic machinery installation -----------------------------------------
+
+# dsh_atomic_install_file <src> <dst>
+# Stages a fresh copy of <src> inside a sibling temp directory and atomically
+# replaces <dst> via rename(2). Because <dst> gets a brand-new inode (and the
+# copy lands on a non-existent path so POSIX cp preserves +x masked by umask),
+# any running bash process reading the previous script stays bound to the old
+# unlinked inode and hits clean EOF.
+dsh_atomic_install_file() {
+  local src="$1" dst="$2" dst_dir base tmp_dir
+  if [ ! -f "$src" ]; then
+    echo "!! dsh_atomic_install_file: source file not found: $src" >&2
+    return 1
+  fi
+  dst_dir="$(dirname "$dst")"
+  base="$(basename "$dst")"
+  mkdir -p "$dst_dir"
+  tmp_dir="$(mktemp -d "$dst_dir/.dsh-install.XXXXXXXX")" || return 1
+  if ! cp "$src" "$tmp_dir/$base"; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  if ! mv -f "$tmp_dir/$base" "$dst"; then
+    rm -rf "$tmp_dir"
+    return 1
+  fi
+  rmdir "$tmp_dir" 2>/dev/null || rm -rf "$tmp_dir"
+}
+
+# dsh_atomic_install_dir <src_dir> <dst_dir>
+# Stages a fresh copy of <src_dir> beside <dst_dir> and swaps it into place,
+# rolling back to the previous <dst_dir> if the replacement move fails.
+dsh_atomic_install_dir() {
+  local src="$1" dst="$2" parent base staged_wrap
+  if [ ! -d "$src" ]; then
+    echo "!! dsh_atomic_install_dir: source directory not found: $src" >&2
+    return 1
+  fi
+  [ "$src" = "/" ] || src="${src%/}"
+  parent="$(dirname "$dst")"
+  base="$(basename "$dst")"
+  mkdir -p "$parent"
+  staged_wrap="$(mktemp -d "$parent/.${base}.stage.XXXXXXXX")" || return 1
+  if ! cp -R "$src" "$staged_wrap/new"; then
+    rm -rf "$staged_wrap"
+    return 1
+  fi
+  if [ -e "$dst" ] || [ -L "$dst" ]; then
+    if ! mv "$dst" "$staged_wrap/old"; then
+      rm -rf "$staged_wrap"
+      return 1
+    fi
+  fi
+  if ! mv "$staged_wrap/new" "$dst"; then
+    if [ -e "$staged_wrap/old" ] || [ -L "$staged_wrap/old" ]; then
+      mv "$staged_wrap/old" "$dst" 2>/dev/null || true
+    fi
+    rm -rf "$staged_wrap"
+    return 1
+  fi
+  rm -rf "$staged_wrap"
+}
+
+# dsh_install_machinery <stage_dir> <target_dir>
+# Atomically installs the runtime machinery (lib/, scripts/update.sh, patches/,
+# VERSION, optional NODE_VERSION) from <stage_dir> into <target_dir>.
+dsh_install_machinery() {
+  local stage="$1" target="$2"
+  mkdir -p "$target/lib" "$target/scripts"
+  dsh_atomic_install_file "$stage/lib/common.sh" "$target/lib/common.sh"
+  dsh_atomic_install_file "$stage/lib/patches.sh" "$target/lib/patches.sh"
+  dsh_atomic_install_file "$stage/scripts/update.sh" "$target/scripts/update.sh"
+  dsh_atomic_install_dir "$stage/patches" "$target/patches"
+  dsh_atomic_install_file "$stage/VERSION" "$target/VERSION"
+  if [ -f "$stage/NODE_VERSION" ]; then
+    dsh_atomic_install_file "$stage/NODE_VERSION" "$target/NODE_VERSION"
+  fi
+}

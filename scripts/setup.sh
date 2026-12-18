@@ -106,12 +106,7 @@ bash "$BASE_DIR/scripts/apply-patches.sh" || exit $?
 # later moved or deleted. Option A release installs ship this exact layout in
 # their tarball; this brings Option B installs to the same shape.
 echo "==> Bundling updater + libs + patches into the runtime dir"
-mkdir -p "$DSH_RUNTIME_DIR/lib" "$DSH_RUNTIME_DIR/scripts"
-cp "$BASE_DIR/lib/common.sh" "$BASE_DIR/lib/patches.sh" "$DSH_RUNTIME_DIR/lib/"
-cp "$BASE_DIR/scripts/update.sh" "$DSH_RUNTIME_DIR/scripts/"
-rm -rf "$DSH_RUNTIME_DIR/patches"
-cp -R "$BASE_DIR/patches" "$DSH_RUNTIME_DIR/patches"
-cp "$BASE_DIR/VERSION" "$BASE_DIR/NODE_VERSION" "$DSH_RUNTIME_DIR/"
+dsh_install_machinery "$BASE_DIR" "$DSH_RUNTIME_DIR"
 echo "    Updater bundled: $DSH_RUNTIME_DIR/scripts/update.sh"
 echo "    Patch set:       $DSH_RUNTIME_DIR/patches ($(set -- "$DSH_RUNTIME_DIR"/patches/*.patch; [ -e "$1" ] && echo "$#" || echo 0) patches, project $(cat "$DSH_RUNTIME_DIR/VERSION"))"
 

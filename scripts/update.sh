@@ -606,16 +606,7 @@ stage_and_validate_patch_set() {
 }
 
 install_machinery_from_stage() {
-  local stage="$1"
-  mkdir -p "$RUNTIME_DIR/lib" "$RUNTIME_DIR/scripts"
-  cp "$stage/lib/common.sh" "$stage/lib/patches.sh" "$RUNTIME_DIR/lib/"
-  cp "$stage/scripts/update.sh" "$RUNTIME_DIR/scripts/"
-  rm -rf "$RUNTIME_DIR/patches"
-  cp -R "$stage/patches" "$RUNTIME_DIR/patches"
-  cp "$stage/VERSION" "$RUNTIME_DIR/VERSION"
-  if [ -f "$stage/NODE_VERSION" ]; then
-    cp "$stage/NODE_VERSION" "$RUNTIME_DIR/NODE_VERSION"
-  fi
+  dsh_install_machinery "$1" "$RUNTIME_DIR"
 }
 
 rewrite_launcher() {
@@ -812,6 +803,9 @@ cmd_patches() {
   patch_summary="$(summarize_patch_log "$work/apply.log")"
   ui_ok "Patches" "$patch_summary"
 
+  # Reload common.sh in parent shell so TTY rewrite_launcher uses new templates.
+  # shellcheck disable=SC1091
+  source "$RUNTIME_DIR/lib/common.sh"
   rewrite_launcher
   if [ "${DSH_SKIP_LAUNCHER_REWRITE:-0}" = "1" ]; then
     ui_ok "Launcher" "preserved (${DSH_CMD_NAME:-dsh-staging})"
@@ -1383,9 +1377,13 @@ cmd_dsh() {
     "Node v${node_ver} · Termux arm64" "dsh"
 }
 
-case "$SUBCMD" in
-  check)   cmd_check ;;
-  node)    cmd_node ;;
-  patches) cmd_patches ;;
-  dsh)     cmd_dsh ;;
-esac
+# Single compound block so bash parses through exit before self-updates run.
+{
+  case "$SUBCMD" in
+    check)   cmd_check ;;
+    node)    cmd_node ;;
+    patches) cmd_patches ;;
+    dsh)     cmd_dsh ;;
+  esac
+  exit $?
+}

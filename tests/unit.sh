@@ -812,4 +812,130 @@ u_node_same="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
   bash "$U_RT_VULN/scripts/update.sh" node -v 24.23.0 -y)"
 grep -qF 'already v24.23.0' <<< "$u_node_same" || fail "update.sh node should report already v24.23.0: $u_node_same"
-echo "OK: scripts/update.sh offline mock E2E (check, patches --from, node --from/SHA-256/auto-upgrade, floor guard, staging isolation, TTY help & errors)"
+
+# 11g. Atomic machinery install helpers (new inode, +x preservation, dir swap & rollback)
+AT_DIR="$TMP/atomic-test"
+mkdir -p "$AT_DIR/src" "$AT_DIR/dst" "$AT_DIR/src-dir" "$AT_DIR/dst-dir"
+printf '#!/bin/sh\necho old\n' > "$AT_DIR/dst/tool.sh"
+chmod +x "$AT_DIR/dst/tool.sh"
+printf '#!/bin/sh\necho new\n' > "$AT_DIR/src/tool.sh"
+chmod +x "$AT_DIR/src/tool.sh"
+printf 'plain-new\n' > "$AT_DIR/src/plain.txt"
+chmod -x "$AT_DIR/src/plain.txt"
+
+at_old_ino="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$AT_DIR/dst/tool.sh")"
+exec 7< "$AT_DIR/dst/tool.sh"
+dsh_atomic_install_file "$AT_DIR/src/tool.sh" "$AT_DIR/dst/tool.sh"
+at_new_ino="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$AT_DIR/dst/tool.sh")"
+at_fd_content="$(cat <&7)"
+exec 7<&-
+[ "$at_old_ino" != "$at_new_ino" ] || fail "dsh_atomic_install_file reused the same inode ($at_old_ino)"
+[ -x "$AT_DIR/dst/tool.sh" ] || fail "dsh_atomic_install_file stripped +x from executable file"
+grep -qF 'echo old' <<< "$at_fd_content" || fail "open FD did not read old unlinked inode cleanly: $at_fd_content"
+grep -qF 'echo new' "$AT_DIR/dst/tool.sh" || fail "dsh_atomic_install_file did not write new content"
+
+dsh_atomic_install_file "$AT_DIR/src/plain.txt" "$AT_DIR/dst/plain.txt"
+[ ! -x "$AT_DIR/dst/plain.txt" ] || fail "dsh_atomic_install_file made plain file executable"
+[ -z "$(find "$AT_DIR/dst" -maxdepth 1 -name '.dsh-install.*')" ] \
+  || fail "dsh_atomic_install_file left temp staging artifacts behind"
+
+printf 'old-only\n' > "$AT_DIR/dst-dir/old.txt"
+printf 'new-only\n' > "$AT_DIR/src-dir/new.txt"
+dsh_atomic_install_dir "$AT_DIR/src-dir" "$AT_DIR/dst-dir"
+[ ! -e "$AT_DIR/dst-dir/old.txt" ] || fail "dsh_atomic_install_dir kept stale file from old dir"
+[ -f "$AT_DIR/dst-dir/new.txt" ] || fail "dsh_atomic_install_dir missing new file"
+[ -z "$(find "$AT_DIR" -maxdepth 1 -name '.dst-dir.stage.*')" ] \
+  || fail "dsh_atomic_install_dir left temp staging dir behind"
+
+at_bad_rc=0
+dsh_atomic_install_dir "$AT_DIR/does-not-exist" "$AT_DIR/dst-dir" 2>/dev/null || at_bad_rc=$?
+[ "$at_bad_rc" -ne 0 ] || fail "dsh_atomic_install_dir succeeded on nonexistent source"
+[ -f "$AT_DIR/dst-dir/new.txt" ] || fail "dsh_atomic_install_dir damaged existing dir on failed swap"
+
+# 11h. Self-overwrite growth regression test (update.sh patches --from with larger update.sh)
+U_GROW_RT="$TMP/u-grow-rt"
+U_GROW_FROM="$TMP/u-grow-from"
+cp -R "$U_RT" "$U_GROW_RT"
+cp -R "$U_FROM" "$U_GROW_FROM"
+cat >> "$U_GROW_FROM/scripts/update.sh" <<'GROWPAD'
+
+# Trailing helper that grows update.sh well past the previous EOF offset and
+# places an unbalanced-if-sliced `)"` token right after the old EOF boundary.
+_dsh_growth_regression_dummy() {
+  local s=""
+  s="$(printf '%s\n' \
+    "https://example.invalid/pad" 2>/dev/null \
+      | tr -d '[:space:]' || true)"
+  printf '%s' "$s"
+}
+GROWPAD
+python3 - "$U_GROW_FROM/scripts/update.sh" <<'PY'
+import sys
+with open(sys.argv[1], "a", encoding="utf-8") as f:
+    for i in range(120):
+        f.write(f"# growth-regression-padding-line-{i:03d} " + ("x" * 60) + "\n")
+PY
+bash -n "$U_GROW_FROM/scripts/update.sh" || fail "generated larger update.sh is not valid bash"
+printf '9.9.11-test\n' > "$U_GROW_FROM/VERSION"
+
+grow_old_ino="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$U_GROW_RT/scripts/update.sh")"
+grow_rc=0
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_GROW_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_GROW_RT/scripts/update.sh" patches --from "$U_GROW_FROM" \
+  >"$TMP/grow.out" 2>"$TMP/grow.err" || grow_rc=$?
+[ "$grow_rc" = "0" ] || fail "self-growing update.sh patches exited $grow_rc: $(cat "$TMP/grow.err")"
+[ ! -s "$TMP/grow.err" ] || fail "self-growing update.sh patches emitted stderr: $(cat "$TMP/grow.err")"
+grow_new_ino="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$U_GROW_RT/scripts/update.sh")"
+[ "$grow_old_ino" != "$grow_new_ino" ] || fail "update.sh patches did not replace scripts/update.sh with a new inode"
+cmp -s "$U_GROW_FROM/scripts/update.sh" "$U_GROW_RT/scripts/update.sh" \
+  || fail "installed update.sh does not match staged larger update.sh"
+[ -x "$U_GROW_RT/scripts/update.sh" ] || fail "installed update.sh lost +x permission"
+[ -z "$(find "$U_GROW_RT" -maxdepth 2 \( -name '.dsh-install.*' -o -name '.patches.stage.*' \))" ] \
+  || fail "update.sh patches left atomic staging artifacts under $U_GROW_RT"
+
+# 11i. TTY common.sh reload regression test (rewrite_launcher picks up refreshed wrapper template)
+python3 - "$U_GROW_FROM/lib/common.sh" <<'PY'
+import sys
+p = sys.argv[1]
+txt = open(p, "r", encoding="utf-8").read()
+needle = "# Accepts the same arguments as the original dsh CLI.\n"
+assert needle in txt, "write_dsh_wrapper sentinel missing from lib/common.sh"
+txt = txt.replace(needle, needle + "# dsh-refreshed-common-wrapper-test\n", 1)
+open(p, "w", encoding="utf-8").write(txt)
+PY
+printf '9.9.12-test\n' > "$U_GROW_FROM/VERSION"
+
+python3 - "$U_GROW_RT/scripts/update.sh" "$U_GROW_RT" "$U_GROW_FROM" "$U_BIN" "$U_TOOLS:$PATH" "$M_GLIBC" "$TMP" <<'PY' || fail "TTY common.sh reload check failed"
+import os, pty, re, subprocess, sys
+
+upd, rt, src, bdir, path_env, glibc, tmpdir = sys.argv[1:]
+ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+m, s = pty.openpty()
+env = os.environ.copy()
+env.update({
+    "PATH": path_env, "GLIBC_PREFIX": glibc, "TMPDIR": tmpdir,
+    "DSH_RUNTIME_DIR": rt, "DSH_BIN_DIR": bdir,
+    "TERM": "xterm-256color", "COLORTERM": "truecolor", "COLUMNS": "80",
+})
+env.pop("NO_COLOR", None)
+p = subprocess.Popen(["bash", upd, "patches", "--from", src], stdin=s, stdout=s, stderr=s, env=env)
+os.close(s)
+buf = []
+while True:
+    try:
+        d = os.read(m, 4096)
+        if not d:
+            break
+        buf.append(d)
+    except OSError:
+        break
+os.close(m)
+rc = p.wait()
+plain = ansi_re.sub("", b"".join(buf).decode("utf-8", errors="replace"))
+assert rc == 0, f"TTY update.sh patches rc={rc}: {plain}"
+assert "syntax error" not in plain.lower(), f"TTY update.sh patches hit syntax error: {plain}"
+wrapper = open(os.path.join(rt, "bin", "dsh"), "r", encoding="utf-8").read()
+assert "# dsh-refreshed-common-wrapper-test" in wrapper, f"rewrite_launcher did not pick up refreshed common.sh in TTY mode:\n{wrapper}"
+PY
+echo "OK: scripts/update.sh offline mock E2E (check, patches --from, atomic self-update, TTY reload, node --from/SHA-256/auto-upgrade, floor guard, staging isolation, TTY help & errors)"

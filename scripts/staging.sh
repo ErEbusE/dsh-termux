@@ -176,12 +176,7 @@ cmd_install() {
   bash "$BASE_DIR/scripts/apply-patches.sh"
 
   echo "==> [staging] Bundling libs + updater + patches into $STAGING_DIR"
-  mkdir -p "$STAGING_DIR/lib" "$STAGING_DIR/scripts"
-  cp "$BASE_DIR/lib/common.sh" "$BASE_DIR/lib/patches.sh" "$STAGING_DIR/lib/"
-  cp "$BASE_DIR/scripts/update.sh" "$STAGING_DIR/scripts/"
-  rm -rf "$STAGING_DIR/patches"
-  cp -R "$BASE_DIR/patches" "$STAGING_DIR/patches"
-  cp "$BASE_DIR/VERSION" "$BASE_DIR/NODE_VERSION" "$STAGING_DIR/"
+  dsh_install_machinery "$BASE_DIR" "$STAGING_DIR"
 
   write_staging_wrapper "$wrapper" "$node_bin" "$dsh_bin" "$STAGING_HOME" "$STAGING_DIR/scripts/update.sh"
   mkdir -p "$BIN_DIR"
