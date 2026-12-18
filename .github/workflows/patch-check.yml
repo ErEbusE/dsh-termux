@@ -7,14 +7,14 @@ name: patch-check
 # Hence the triggers:
 #   - the patch inputs change (patches/, the registry, the pinned Node version);
 #   - a release is imminent: a pull request that touches VERSION is by definition
-#     the one that will trigger release.yml (AGENTS.md 6.6 keeps the bump in its
-#     own commit on the triggering branch), and that is the moment a stale patch
+#     the one that will trigger release.yml (keep the VERSION bump in its own
+#     commit on the triggering branch), and that is the moment a stale patch
 #     set would get baked into a shipped artifact;
 #   - workflow_dispatch, to aim it at any npm spec from any branch.
 #
 # There is deliberately NO schedule. A nightly poll costs a run entry every day
 # whether or not upstream moved, and the failure it guards against is mild:
-# update-dsh.sh and 00-setup.sh both stop loudly when a patch will not apply, so
+# scripts/update.sh and scripts/setup.sh both stop loudly when a patch will not apply, so
 # nobody is served a broken install -- the maintainer just finds out on the next
 # update instead of the next morning. Running it where it matters (patch edits,
 # and the release-bound pull request) buys the same protection without spending
@@ -27,7 +27,7 @@ name: patch-check
 # The scratch dir lives inside the checkout on purpose: that is what the
 # release build does too, and `git apply --directory=...` silently skips
 # patches whose paths sit outside the current dir when the target is inside a
-# git work tree. scripts/patch-lib.sh handles that; running the shared helper
+# git work tree. lib/patches.sh handles that; running the shared helper
 # here keeps CI on the same code path as the device scripts.
 
 # NOTE: the two path lists below are duplicated on purpose — GitHub Actions

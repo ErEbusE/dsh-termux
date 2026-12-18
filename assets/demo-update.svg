@@ -1,0 +1,121 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 596" width="720" height="596" role="img" aria-label="Termux · dsh update -y (Android arm64)">
+  <style>
+    .term-text { font-family: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 13px; }
+    .s0 { opacity: 1; }
+    .s1 { animation: show1 9s infinite; }
+    .s2 { animation: show2 9s infinite; }
+    .s3 { animation: show3 9s infinite; }
+    .s4 { animation: show4 9s infinite; }
+    @keyframes show1 { 0%, 8% { opacity: 0; } 12%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show2 { 0%, 18% { opacity: 0; } 21%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show3 { 0%, 46% { opacity: 0; } 50%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @keyframes show4 { 0%, 56% { opacity: 0; } 60%, 96% { opacity: 1; } 100% { opacity: 0; } }
+    @media (prefers-reduced-motion: reduce) { .s1, .s2, .s3, .s4 { animation: none; opacity: 1; } }
+  </style>
+
+  <!-- Terminal window frame -->
+  <rect x="0.5" y="0.5" width="719" height="595" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <path d="M 1 12.5 Q 1 1 12.5 1 L 707.5 1 Q 719 1 719 12.5 L 719 36.0 L 1 36.0 Z" fill="#161b22"/>
+  <line x1="1" y1="36.0" x2="719" y2="36.0" stroke="#30363d" stroke-width="1"/>
+
+  <!-- Subtle window dots + title -->
+  <circle cx="20" cy="18" r="5" fill="#ff5f56" opacity="0.85"/>
+  <circle cx="38" cy="18" r="5" fill="#ffbd2e" opacity="0.85"/>
+  <circle cx="56" cy="18" r="5" fill="#27c93f" opacity="0.85"/>
+  <text x="360.0" y="22" text-anchor="middle" fill="#8b949e" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12">Termux · dsh update -y (Android arm64)</text>
+
+  <!-- Real PTY TrueColor output -->
+  <g class="term-text">
+    <g class="s0">
+      <text x="22.0" y="68.0" fill="#5686fe" font-weight="700" xml:space="preserve">$ </text>
+      <text x="38.6" y="68.0" fill="#f9fafb" xml:space="preserve">dsh update -y</text>
+      <text x="38.6" y="107.0" fill="#5686fe" xml:space="preserve">◆</text>
+      <text x="63.5" y="107.0" fill="#f9fafb" font-weight="700" xml:space="preserve">DeepSeek Harness</text>
+      <text x="212.9" y="107.0" fill="#61666b" xml:space="preserve">·</text>
+      <text x="237.8" y="107.0" fill="#7aaaff" xml:space="preserve">Updater</text>
+      <text x="63.5" y="126.5" fill="#81858c" xml:space="preserve">Android arm64 · glibc runtime · zero root</text>
+      <line x1="38.6" y1="141.0" x2="470.2" y2="141.0" stroke="#61666b" stroke-width="1"/>
+    </g>
+    <g class="s1">
+      <text x="38.6" y="165.5" fill="#41c977" xml:space="preserve">✓</text>
+      <text x="63.5" y="165.5" fill="#cfd3d6" xml:space="preserve">Patch set  </text>
+      <text x="163.1" y="165.5" fill="#f9fafb" xml:space="preserve">current (v2.1.1)</text>
+      <text x="38.6" y="185.0" fill="#7aaaff" xml:space="preserve">·</text>
+      <text x="63.5" y="185.0" fill="#81858c" xml:space="preserve">Installed  </text>
+      <text x="163.1" y="185.0" fill="#cfd3d6" xml:space="preserve">dsh 0.3.0-rc.3 (dsh-termux v2.1.1 · Node v24.23.0)</text>
+      <text x="38.6" y="204.5" fill="#41c977" xml:space="preserve">✓</text>
+      <text x="63.5" y="204.5" fill="#cfd3d6" xml:space="preserve">Registry   </text>
+      <text x="163.1" y="204.5" fill="#f9fafb" xml:space="preserve">npm dist-tags fetched</text>
+    </g>
+    <g class="s2">
+      <text x="38.6" y="224.0" fill="#7aaaff" xml:space="preserve">·</text>
+      <text x="63.5" y="224.0" fill="#81858c" xml:space="preserve">Target     </text>
+      <text x="163.1" y="224.0" fill="#cfd3d6" xml:space="preserve">@deepseek-ai/dsh@0.3.0-rc.4</text>
+      <text x="38.6" y="243.5" fill="#7aaaff" xml:space="preserve">·</text>
+      <text x="63.5" y="243.5" fill="#81858c" xml:space="preserve">Auto-yes   </text>
+      <text x="163.1" y="243.5" fill="#81858c" xml:space="preserve">Install @deepseek-ai/dsh@0.3.0-rc.4?</text>
+      <text x="38.6" y="263.0" fill="#41c977" xml:space="preserve">✓</text>
+      <text x="63.5" y="263.0" fill="#cfd3d6" xml:space="preserve">Installed  </text>
+      <text x="163.1" y="263.0" fill="#f9fafb" xml:space="preserve">@deepseek-ai/dsh@0.3.0-rc.4 (0s)</text>
+    </g>
+    <g class="s3">
+      <text x="38.6" y="282.5" fill="#41c977" xml:space="preserve">✓</text>
+      <text x="63.5" y="282.5" fill="#cfd3d6" xml:space="preserve">Patches    </text>
+      <text x="163.1" y="282.5" fill="#f9fafb" xml:space="preserve">applied 1, skipped 0 (1 markers verified)</text>
+      <text x="38.6" y="302.0" fill="#41c977" xml:space="preserve">✓</text>
+      <text x="63.5" y="302.0" fill="#cfd3d6" xml:space="preserve">Runtime    </text>
+      <text x="163.1" y="302.0" fill="#f9fafb" xml:space="preserve">glibc ELFs &amp; launcher updated</text>
+    </g>
+    <g class="s4">
+      <line x1="38.6" y1="336.0" x2="470.2" y2="336.0" stroke="#61666b" stroke-width="1"/>
+      <rect x="63.5" y="377.2" width="8.6" height="10.1" rx="1.2" fill="#3964fe"/>
+      <rect x="121.6" y="377.2" width="8.6" height="10.1" rx="1.2" fill="#3964fe"/>
+      <rect x="38.6" y="387.0" width="8.6" height="19.8" rx="1.2" fill="#5686fe"/>
+      <rect x="46.9" y="387.0" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="55.2" y="387.0" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="63.5" y="387.0" width="8.6" height="19.8" rx="1.2" fill="#5686fe"/>
+      <rect x="80.1" y="387.0" width="8.6" height="19.8" rx="1.2" fill="#5686fe"/>
+      <rect x="88.4" y="387.0" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="96.7" y="387.0" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="105.0" y="387.0" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="121.6" y="387.0" width="8.6" height="19.8" rx="1.2" fill="#5686fe"/>
+      <rect x="129.9" y="387.0" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="138.2" y="387.0" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="146.5" y="396.8" width="8.6" height="10.1" rx="1.2" fill="#5686fe"/>
+      <rect x="38.6" y="406.5" width="8.6" height="19.8" rx="1.2" fill="#7aaaff"/>
+      <rect x="46.9" y="406.5" width="8.5" height="19.7" rx="1.2" fill="#7aaaff" fill-opacity="0.20"/>
+      <rect x="55.2" y="406.5" width="8.5" height="19.7" rx="1.2" fill="#7aaaff" fill-opacity="0.20"/>
+      <rect x="63.5" y="406.5" width="8.6" height="19.8" rx="1.2" fill="#7aaaff"/>
+      <rect x="80.1" y="406.5" width="8.6" height="10.1" rx="1.2" fill="#7aaaff"/>
+      <rect x="88.4" y="406.5" width="8.6" height="10.1" rx="1.2" fill="#7aaaff"/>
+      <rect x="96.7" y="406.5" width="8.6" height="10.1" rx="1.2" fill="#7aaaff"/>
+      <rect x="105.0" y="406.5" width="8.6" height="19.8" rx="1.2" fill="#7aaaff"/>
+      <rect x="121.6" y="406.5" width="8.6" height="19.8" rx="1.2" fill="#7aaaff"/>
+      <rect x="129.9" y="406.5" width="8.5" height="19.7" rx="1.2" fill="#7aaaff" fill-opacity="0.20"/>
+      <rect x="138.2" y="406.5" width="8.5" height="19.7" rx="1.2" fill="#7aaaff" fill-opacity="0.20"/>
+      <rect x="146.5" y="406.5" width="8.6" height="19.8" rx="1.2" fill="#7aaaff"/>
+      <rect x="38.6" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="46.9" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="55.2" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="63.5" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="80.1" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="88.4" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="96.7" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="105.0" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="121.6" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <rect x="146.5" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
+      <line x1="174.7" y1="368.0" x2="174.7" y2="441.0" stroke="#61666b" stroke-width="1.2"/>
+      <text x="196.3" y="380.0" fill="#f9fafb" font-weight="700" xml:space="preserve">DeepSeek Harness</text>
+      <text x="345.7" y="380.0" fill="#7aaaff" xml:space="preserve">v2.1.1</text>
+      <text x="196.3" y="399.5" fill="#f9fafb" xml:space="preserve">dsh 0.3.0-rc.3 -&gt; 0.3.0-rc.4</text>
+      <text x="196.3" y="419.0" fill="#cfd3d6" xml:space="preserve">Node v24.23.0 · Termux arm64</text>
+      <text x="196.3" y="438.5" fill="#81858c" xml:space="preserve">Agent = Model + Harness</text>
+      <text x="38.6" y="477.5" fill="#81858c" xml:space="preserve">To start:</text>
+      <text x="55.2" y="516.5" fill="#f9fafb" xml:space="preserve">dsh --version</text>
+      <text x="246.1" y="516.5" fill="#81858c" xml:space="preserve"># verify updated version</text>
+      <text x="55.2" y="536.0" fill="#f9fafb" xml:space="preserve">dsh web --port 3080</text>
+      <text x="246.1" y="536.0" fill="#81858c" xml:space="preserve"># launch local Web UI</text>
+      <text x="38.6" y="575.0" fill="#81858c" xml:space="preserve">Note: restart any running &#x27;dsh web&#x27; to use the new version.</text>
+    </g>
+  </g>
+</svg>

@@ -45,7 +45,7 @@ Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 9
 - `dsh-attachment-local-durable-walk.patch`：`syncDirectory()` 打开目录遇 `EACCES`/`EPERM` 视为持久化边界直接返回（Android app uid 无法打开 `/data/data`、`/data`、`/`）。
 - `dsh-attachment-local-link-fallback.patch`：`publishStagedObject` 回退到 `rename()`；`publishImmutableAlias` 回退到复制写入（避免移动源文件），仍由后续摘要校验仲裁一致性。
 
-### 3. Landlock `$TMPDIR` 授权
+### 3. Landlock 与 `$TMPDIR` 适配
 
 - `dsh-sandbox-local-landlock-tmpdir.patch`：`landlockProfileArgs` 在 `workspace-write` 模式下追加 `tmpdir()`，使受限子进程可正常使用 `$TMPDIR`（`mktemp` 等）。规则在 `execve` 时绑定至 inode，子进程修改环境变量无法扩大权限。
 - `dsh-api-terminal-controller-history-tmpdir.patch`：受限 Agent 终端（`workspace-write`）原先将 bash `HISTFILE` 硬编码到 `/tmp/dsh-agent-history-${id}`（Termux `/tmp` 不可写，导致每条命令后报 `Permission denied`）；改为动态 `import("node:os")` 取 `tmpdir()`，落入已由 Landlock 放行的 `$PREFIX/tmp`，并在终端退出后由 `removeHistory()` 正常清理。
@@ -90,15 +90,15 @@ Android 通过 `android.intent.action.VIEW` 拉起浏览器，Chromium 将该次
 当上游新版改动目标文件导致 `tests/run.sh matrix` 或 `dsh update` 报错时，可按如下步骤快速再生补丁：
 
 ```sh
-# 1. 拉取对应子包到临时目录并建临时 git 仓库
-mkdir -p /tmp/regen && cd /tmp/regen   # Termux 下请改为仓库外临时目录如 ~/.cache/regen
+# 1. 拉取对应子包到仓库外临时目录并初始化临时 git 仓库（兼容 Termux 与标准 Linux）
+REGEN_DIR="${TMPDIR:-/tmp}/regen" && mkdir -p "$REGEN_DIR" && cd "$REGEN_DIR"
 npm pack @deepseek-ai/<pkg>@<version>
 tar -xzf deepseek-ai-*.tgz
 mkdir -p <pkg> && mv package/lib <pkg>/lib
 git init && git add -A && git commit -m "pristine"
 
-# 2. 手动应用相同修改到 <pkg>/lib/index.js 后导出补丁
-git diff -- <pkg>/lib/index.js > /path/to/dsh-termux/patches/<patch-file>.patch
+# 2. 手动应用相同修改到目标文件（如 index.js、worker.cjs、daemon.js）后导出补丁
+git diff -- <pkg>/lib/<file> > /path/to/dsh-termux/patches/<patch-file>.patch
 
 # 3. 回归验证
 cd /path/to/dsh-termux

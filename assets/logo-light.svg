@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 104" width="480" height="104" role="img" aria-label="dsh-termux — DeepSeek Harness on Android Termux">
+  <defs>
+    <linearGradient id="dshBlue" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#3964fe"/>
+      <stop offset="38%" stop-color="#5686fe"/>
+      <stop offset="72%" stop-color="#7aaaff"/>
+      <stop offset="100%" stop-color="#b7c8fe"/>
+    </linearGradient>
+    <linearGradient id="dshBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#3964fe"/>
+      <stop offset="45%" stop-color="#5686fe"/>
+      <stop offset="80%" stop-color="#7aaaff"/>
+      <stop offset="100%" stop-color="#b7c8fe"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Terminal emblem housing the exact install.sh pixel dsh mark -->
+  <rect x="10" y="12" width="138" height="80" rx="14" fill="#0d1117" stroke="#1f2937" stroke-width="1.2"/>
+  <g>
+    <rect x="48.8" y="33.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="102.0" y="33.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="26.0" y="40.4" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="33.6" y="40.4" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="41.2" y="40.4" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="48.8" y="40.4" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="64.0" y="40.4" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="71.6" y="40.4" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="79.2" y="40.4" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="86.8" y="40.4" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="102.0" y="40.4" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="109.6" y="40.4" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="117.2" y="40.4" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="124.8" y="47.6" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="26.0" y="54.8" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="33.6" y="54.8" width="7.8" height="14.6" rx="1.4" fill="#7aaaff" fill-opacity="0.20"/>
+    <rect x="41.2" y="54.8" width="7.8" height="14.6" rx="1.4" fill="#7aaaff" fill-opacity="0.20"/>
+    <rect x="48.8" y="54.8" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="64.0" y="54.8" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="71.6" y="54.8" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="79.2" y="54.8" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="86.8" y="54.8" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="102.0" y="54.8" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="109.6" y="54.8" width="7.8" height="14.6" rx="1.4" fill="#7aaaff" fill-opacity="0.20"/>
+    <rect x="117.2" y="54.8" width="7.8" height="14.6" rx="1.4" fill="#7aaaff" fill-opacity="0.20"/>
+    <rect x="124.8" y="54.8" width="7.9" height="14.7" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="26.0" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="33.6" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="41.2" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="48.8" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="64.0" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="71.6" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="79.2" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="86.8" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="102.0" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+    <rect x="124.8" y="69.2" width="7.9" height="7.5" rx="1.4" fill="url(#dshBlue)"/>
+  </g>
+
+  <!-- Divider -->
+  <line x1="168" y1="22" x2="168" y2="82" stroke="#d0d7de" stroke-width="1.2"/>
+
+  <!-- Wordmark & subtitle -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, Helvetica, Arial, sans-serif">
+    <text x="188" y="49" font-size="25" font-weight="700" letter-spacing="-0.4" fill="#0f172a"><tspan fill="#3964fe" font-size="20">◆</tspan><tspan dx="8">dsh-termux</tspan></text>
+    <text x="188" y="71" font-size="12.5" font-weight="500" fill="#57606a" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace">Android arm64 · glibc runtime · zero root</text>
+  </g>
+
+  <!-- Subtle 4-tone DeepSeek progress accent -->
+  <rect x="188" y="81" width="268" height="3" rx="1.5" fill="url(#dshBar)" opacity="0.88"/>
+</svg>

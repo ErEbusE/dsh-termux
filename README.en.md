@@ -1,14 +1,26 @@
-# dsh-termux
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
+    <img alt="dsh-termux" src="assets/logo-dark.svg" width="480">
+  </picture>
 
-Run [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`) on Termux (Android arm64), **no root required**.
+  <p>Run <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> (<code>dsh</code>) on Termux (Android arm64), <strong>no root required</strong>.</p>
 
-[中文](README.md) | **English**
+  <p>
+    <a href="https://github.com/ErEbusE/dsh-termux/releases/latest"><img alt="Latest Release" src="https://img.shields.io/github/v/release/ErEbusE/dsh-termux?style=flat-square&color=3964fe&label=release"></a>
+    <a href="https://github.com/ErEbusE/dsh-termux/actions/workflows/verify.yml"><img alt="Verify CI" src="https://img.shields.io/github/actions/workflow/status/ErEbusE/dsh-termux/verify.yml?branch=main&style=flat-square&label=verify"></a>
+    <a href="LICENSE"><img alt="MIT License" src="https://img.shields.io/github/license/ErEbusE/dsh-termux?style=flat-square&color=5686fe&label=license"></a>
+  </p>
 
-Instead of recompiling native addons against Termux's bionic toolchain or running inside proot, `dsh-termux` runs the official Linux `arm64` Node.js binary on Termux's `glibc` runtime. Upstream npm prebuilds load unmodified, and a small patch set handles the remaining Android-specific differences (see [PATCHES.md](PATCHES.md)).
+  <p><a href="README.md">中文</a> | <strong>English</strong></p>
+</div>
+
+Instead of recompiling native addons against Termux's bionic toolchain or running inside proot, `dsh-termux` bundles and runs the official Linux `arm64` Node.js binary on Termux's `glibc` runtime (**no need** to `pkg install nodejs`). Upstream npm prebuilds load unmodified, and a small patch set handles Android-specific differences (see [PATCHES.md](PATCHES.md)).
 
 ## Quick Install
 
-> **arm64** Android devices only.
+> **arm64** Android devices only. Use Termux from [F-Droid](https://f-droid.org/packages/com.termux/) or [GitHub](https://github.com/termux/termux-app/releases) (the legacy Google Play build is unmaintained and lacks `glibc-repo`).
 
 ### 1. Install Termux glibc runtime (first time only)
 
@@ -19,20 +31,22 @@ pkg install glibc glibc-runner
 
 ### 2. Install dsh-termux
 
-**Option A: One-liner from GitHub Releases (recommended)**
+**Option A: Prebuilt one-liner (recommended — fast, low memory)**
 
 ```sh
 curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash
 ```
 
-> Pin a specific release: `curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/<tag>/install.sh | bash -s -- -r <tag>` (also supports `--no-modify-path` to skip shell RC edits; `-y` remains supported).
+> Common flags: pin a release `-r <tag>`, offline tarball `-p <tarball>`, custom dirs `--prefix <dir>` / `--bin <dir>`, skip shell RC edits `--no-modify-path` (pass via `curl ... | bash -s -- <flags>`; see `install.sh -h`).
 
-**Option B: Clone and install locally**
+![dsh-termux installer terminal output](assets/demo-install.svg)
+
+**Option B: Local install from repo (requires `git`; 8GB+ RAM recommended for on-device `npm install`)**
 
 ```sh
 git clone https://github.com/ErEbusE/dsh-termux.git
 cd dsh-termux
-bash scripts/setup.sh -y
+bash scripts/setup.sh -y   # pass --interaction to customize paths or Node.js version
 ```
 
 ### 3. Verify
@@ -44,33 +58,37 @@ dsh --version
 dsh web --port 3080
 ```
 
-> Keep Termux in the **foreground** when starting `dsh web` so Android allows the browser intent launch.
+> Keep Termux in the **foreground** when starting `dsh web` so Android allows the browser intent launch. For model setup and usage, see [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness).
 
 ## Updating
 
 `dsh update` is bundled inside the runtime (no repo clone needed):
 
 ```sh
-dsh update                    # interactive npm version menu (auto-refreshes patches)
-dsh update -y                 # update straight to npm latest
-dsh update -t alpha -y        # switch to npm alpha channel
-dsh update -v 0.2.2-rc.5 -y   # install an exact version
-dsh update patches            # refresh and re-apply patches only (no npm download)
-dsh update check              # show installed vs remote versions (read-only)
+dsh update                   # interactive npm version menu (auto-refreshes patches)
+dsh update -y                # update straight to npm latest
+dsh update -t alpha -y       # switch to npm alpha channel
+dsh update -v 0.3.0-rc.4 -y  # install an exact version (requires >= 0.2.2-rc.5)
+dsh update node              # update bundled Node.js binary (default: pinned LTS)
+dsh update patches           # refresh and re-apply patches only (no npm download)
+dsh update check             # check versions & local Node.js compatibility (read-only)
 ```
 
 | Command / Flag | Effect |
 |---|---|
 | `dsh update` | Refresh patch set if behind, then update `@deepseek-ai/dsh` from npm |
+| `dsh update node` | Download, SHA-256 verify, and atomically replace `node/` (honors `DSH_NODE_MIRROR`) |
 | `dsh update patches` | Refresh `lib/`, `scripts/update.sh`, and `patches/` and re-apply without touching npm |
-| `dsh update check` | Read-only check of local vs remote `dsh-termux`, `Node.js`, and `dsh` versions |
+| `dsh update check` | Read-only check of local vs remote `dsh-termux` / `dsh` versions and local `Node.js` compatibility |
 | `-t, --tag TAG` | Install a specific npm dist-tag (`latest`, `next`, `alpha`) |
-| `-v, --version VER` | Install an exact version |
+| `-v, --version VER` | Install an exact `dsh` or `Node.js` version |
 | `-y, --yes` | Auto-accept prompts |
-| `--from PATH` | With `patches`: use a local directory or `.tar.gz` patch set (offline) |
-| `--force` | With `patches`: force re-apply even when unchanged |
+| `--from PATH` | With `node` or `patches`: use a local directory or archive (offline) |
+| `--force` | With `node` or `patches`: force reinstall / re-apply even when unchanged |
 
-> `dsh update` never restarts a running `dsh web` — restart it yourself afterwards.
+> `dsh update` never restarts a running `dsh web` — restart it yourself afterwards. If local Node.js is below requirement, `dsh update` offers to upgrade Node.js first (or run `dsh update node` anytime).
+
+![dsh update terminal output](assets/demo-update.svg)
 
 ## Files & Uninstall
 
@@ -78,7 +96,7 @@ Installation touches three places and never modifies `~/.dsh/`:
 
 - `~/.local/opt/dsh-termux/`: self-contained runtime (`bin/`, `node/`, `app/`, `lib/`, `scripts/`, `patches/`)
 - `~/.local/bin/dsh`: command symlink
-- Detected shell RC (`~/.bashrc`, `~/.zshrc`, `~/.config/fish/config.fish`, or `~/.profile`): a `# dsh-termux` tagged conditional `PATH` guard (only prepends `~/.local/bin` at runtime when not already on `PATH`)
+- Detected shell RC (`~/.bashrc`, `~/.zshrc`, `~/.config/fish/config.fish`, or `~/.profile`): a `# dsh-termux` tagged conditional `PATH` guard (only prepends `~/.local/bin` at shell startup when not already on `PATH`)
 
 To uninstall:
 
@@ -93,21 +111,23 @@ Then remove the `# dsh-termux` conditional `PATH` block from your shell RC file.
 
 ## FAQ
 
-- **`dsh web` doesn't open the browser?**
-  Keep Termux in the foreground when launching, or open the printed URL manually (you can also pass `dsh web --no-open`).
-- **Update stopped with a patch drift error?**
-  Upstream changed a patched file and the updater stopped safely. File an [issue](https://github.com/ErEbusE/dsh-termux/issues) or regenerate the patch per [PATCHES.md](PATCHES.md).
 - **Slow 5–15s DNS timeouts or requests bypassing Android VPN / FakeIP?**
   Termux's `glibc` bypasses Android `netd` and sends raw UDP 53 queries to `resolv.conf` (`8.8.8.8`). Installing the companion [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd) module is recommended (no root, no `LD_PRELOAD`, bridges glibc DNS to Android `netd` with native VPN FakeIP and network-switch support):
   ```sh
   curl -fsSL https://github.com/ErEbusE/termux-glibc-nss-netd/releases/latest/download/install.sh | bash
   ```
+- **`dsh web` doesn't open the browser?**
+  Keep Termux in the foreground when launching, or open the printed URL manually (you can also pass `dsh web --no-open`).
+- **`npm` timeout or patch drift during `dsh update`?**
+  On unstable mobile networks (`EIDLETIMEOUT` / `ETIMEDOUT`), retry with throttled sockets: `npm_config_maxsockets=6 dsh update -y`. If a patch fails to apply (version drift), upstream changed a patched file — please open an [issue](https://github.com/ErEbusE/dsh-termux/issues) or regenerate it per [PATCHES.md](PATCHES.md).
+- **Bundled Node.js reported as unsupported?**
+  Run `dsh update node -y` to upgrade the bundled Node.js in place (supports `DSH_NODE_MIRROR` or offline `--from <tarball>`); `~/.dsh/` is untouched.
 - **Upgrading from legacy `~/.local/opt/dsh-termux-runtime/`?**
-  Re-run the one-liner above to install into `~/.local/opt/dsh-termux/` (`~/.dsh/` is untouched), then remove the old directory with `rm -rf ~/.local/opt/dsh-termux-runtime`.
+  Re-run the one-liner above to install into `~/.local/opt/dsh-termux/`, verify it works, then clean up with `rm -rf ~/.local/opt/dsh-termux-runtime`.
 
 ## Documentation
 
-- [PATCHES.md](PATCHES.md): Android adaptations, patch index, and regeneration guide
-- [CONTRIBUTING.md](CONTRIBUTING.md): local development, `dsh-staging`, testing, and releases
-- [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd): recommended companion glibc NSS module bridging DNS to Android `netd` (fixes VPN FakeIP & DNS timeouts)
+- [PATCHES.md](PATCHES.md) *(Chinese)*: Android adaptations, patch index, and regeneration guide
+- [CONTRIBUTING.md](CONTRIBUTING.md) *(Chinese)*: local development, `dsh-staging`, testing, and releases
+- [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd): recommended companion glibc NSS module bridging DNS to Android `netd`
 - [LICENSE](LICENSE): MIT License

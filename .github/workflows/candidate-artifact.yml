@@ -7,12 +7,11 @@ name: candidate-artifact
 # the release asset list: a release attaches runtime + patchset + install.sh and
 # has no standalone VERSION asset.)
 #
-# Why this exists (DECISIONS.md ADR-006): two test cases,
-# `dry-run/candidate-artifact` and `release-install/candidate-artifact`, need a
-# candidate artifact to consume, and release.yml cannot be exercised without
-# actually publishing. It reuses release.yml's packaging code
-# (.github/scripts/package-runtime.sh) rather than growing a second packaging
-# path: what the device tests must be what a release runs.
+# Why this exists: two test cases (`dry-run/candidate-artifact` and
+# `release-install/candidate-artifact`) need a candidate artifact to consume,
+# and release.yml cannot be exercised without actually publishing. It reuses
+# release.yml's packaging code (`packaging/package-runtime.sh`) rather than
+# growing a second packaging path: what the device tests must be what a release runs.
 #
 # What it deliberately does NOT do: publish, create or check a tag, write a
 # release, touch VERSION, re-pin a seed, or hold any write permission. There is

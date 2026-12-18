@@ -6,6 +6,7 @@
 
 ```text
 dsh-termux/
+├─ assets/          README 矢量 Logo、终端演示 SVG 及生成脚本（generate.py）
 ├─ lib/             共享 Shell 库（common.sh、patches.sh）
 ├─ scripts/         Termux 安装、更新与 staging 脚本（setup.sh、update.sh、staging.sh 等）
 ├─ packaging/       Release 安装器与打包脚本（install.sh、build-runtime.sh、package-runtime.sh 等）
@@ -19,7 +20,7 @@ dsh-termux/
 
 ## 本地隔离试用（`dsh-staging`）
 
-在 Termux 真机验收新版本或新补丁时，使用 [scripts/staging.sh](scripts/staging.sh) 构建独立环境，绝不触碰主环境（`~/.local/opt/dsh-termux`、`~/.local/bin/dsh`、`~/.bashrc`、`~/.dsh`）：
+在 Termux 真机验收新版本或新补丁时，使用 [scripts/staging.sh](scripts/staging.sh) 构建独立环境，不触碰主运行时（`~/.local/opt/dsh-termux`、`~/.local/bin/dsh`、`~/.bashrc`），对 `~/.dsh` 仅只读拷贝凭据、绝不写入：
 
 ```sh
 bash scripts/staging.sh install -t alpha -y   # 安装到 ~/.local/opt/dsh-termux-staging
@@ -37,7 +38,7 @@ bash scripts/staging.sh clean [--all]         # 清理运行时（--all 连同 ~
 ```sh
 bash tests/run.sh                             # 全套快速验证（static + unit + matrix + docs）
 bash tests/run.sh static --require-shellcheck # bash -n、ShellCheck、补丁注册表与脚本契约
-bash tests/run.sh unit                        # 包装器、opener、SemVer/下限、staging 单测
+bash tests/run.sh unit                        # 包装器、opener、SemVer/Node 基线、staging 及离线 mock E2E/PTY 单测
 bash tests/run.sh matrix                      # 拉取 npm latest/next/alpha 子包 tarball 校验打补丁与回退
 bash tests/run.sh docs                        # 校验所有 Markdown 相对链接与锚点
 bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探针（拒绝指向主运行时）
@@ -50,8 +51,8 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 | 工作流 | 触发时机 | 作用 |
 |---|---|---|
 | `verify.yml` | 每次 PR / push 到 `main` | 调用 `tests/run.sh` 执行 `static`、`unit`、`matrix`、`docs`（< 1 分钟） |
-| `patch-check.yml` | `patches/`、`lib/patches.sh`、`NODE_VERSION`、`VERSION` 变更或手动触发 | 完整 `npm install` + 打补丁 + 启动冒烟 |
-| `candidate-artifact.yml` | 打包/脚本/补丁变更 PR 或手动触发 | 构建候选产物并上传 Artifact（不发布） |
+| `patch-check.yml` | `patches/`、`lib/patches.sh`、`DSH_VERSION`、`NODE_VERSION` 变更、PR 修改 `VERSION` 或手动触发 | 完整 `npm install` + 打补丁 + 启动冒烟 |
+| `candidate-artifact.yml` | `lib/`、`scripts/`、`packaging/`、`patches/` 或版本文件变更 PR 及手动触发 | 构建候选产物并上传 Artifact（不发布） |
 | `update-release-assets.yml` | 手动触发（`workflow_dispatch`） | 将已验证的 `candidate-artifact` 产物在 GitHub 机房内原地覆盖到已有 Release（不新建发版、不改 Tag） |
 | `release.yml` | push 到 `release` 分支或手动触发 | 构建并发布正式 Release（Tag 为 `v<VERSION>`） |
 | `pre-release.yml` | 手动触发（PR 变更时仅 dry-run） | 从上游源码构建预发布版（Tag 为 `v<VERSION>-pre.<sha7>`，不影响 `releases/latest`） |
@@ -61,14 +62,14 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 `main` 仅做开发集成，**不会触发发版**；正式发版由专用 `release` 分支驱动：
 
 1. 在 `main` 上确认 `bash tests/run.sh` 全绿并在真机通过 `dsh-staging` 验收。
-2. 更新 [RELEASE_NOTES.md](RELEASE_NOTES.md) 写明本次变更要点（支持完整 Markdown，维护者或 Agent 均可编辑）；如需切换内置上游版本，同步更新根目录 `DSH_VERSION`（如 `@deepseek-ai/dsh@0.3.0-rc.1` 或 `@deepseek-ai/dsh@latest`）。
-3. 如本次包含本项目代码/补丁变更，单独提交一次 `VERSION` bump（如 `2.0.2`）。
+2. 更新 [RELEASE_NOTES.md](RELEASE_NOTES.md) 写明本次增量变更（支持完整 Markdown，维护者或 Agent 均可编辑）；如需切换内置上游版本，同步更新根目录 `DSH_VERSION`（如 `@deepseek-ai/dsh@0.3.0-rc.4` 或 `@deepseek-ai/dsh@latest`）；如终端 UI 或版本号有变，可运行 `python3 assets/generate.py` 刷新 README 演示 SVG。
+3. 如本次包含本项目代码/补丁变更，单独提交一次 `VERSION` bump（如 `2.1.2`）。
 4. 将 `release` 分支快进到目标提交并推送，即自动触发 `release.yml` 按 `DSH_VERSION` 构建发布：
    ```sh
    git checkout -B release main
    git push origin release
    ```
-5. 若需临时覆盖构建参数，也可在 GitHub Actions 手动 dispatch `release.yml`（可指定 `dsh_version`、`tag`、`notes`）；发布成功后 CI 会通过 `GITHUB_TOKEN` 自动将 `release` 分支快进到本次发布提交，不再与 `main` / Tag 脱节。此外，若将 `release` 分支补推到已发布相同 Tag 的提交，`release.yml` 会幂等跳过而不报红。
+5. 若需临时覆盖构建参数，也可在 GitHub Actions 手动 dispatch `release.yml`（可指定 `dsh_version`、`node_version`、`tag`、`notes`）；发布成功后 CI 会通过 `GITHUB_TOKEN` 自动将 `release` 分支快进到本次发布提交，不再与 `main` / Tag 脱节。此外，若将 `release` 分支补推到已发布相同 Tag 的提交，`release.yml` 会幂等跳过而不报红。
 
 ## 提交规范
 

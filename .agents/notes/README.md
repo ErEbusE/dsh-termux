@@ -2,7 +2,8 @@
 
 本目录是 `dsh-termux` 项目的架构与工程变更决策日志（Agent Notes 体系）。
 每次进行非平凡的代码修改、架构重构、功能开发或流程变更时，均需在此记录对应的决策与改动上下文。
-但是对于agent来说note文档除非有明确指令否则不应当阅读，尤其archived/rejected文档，文档是落后于代码和需求的。
+但是对于 Agent 来说，具体的 note 文档除非有明确指令否则不应当阅读，尤其 `archived`/`rejected` 文档，因为文档往往落后于代码和需求。
+
 ---
 
 ## 1. 目录结构与命名规范
@@ -27,8 +28,8 @@
   - `process`：开发流程、CI/CD、发布打包或规则系统变更。
   - `testing`：测试套件、回归夹具或测试基线改进。
 - **`Date-slug.md`（文件名）**：
-  - 以当前变更日期开头（默认YYYY-MM-DD，例如 `2026-09-04`）使用date生成，必要时可以精确到分钟。
-  - 后接简明英文短横线命名（slug），如 `backend-lsp-review-closure-and-hygiene-convergence.md`。
+  - 以当前变更日期开头（使用 `date` 生成，默认 `YYYY-MM-DD`，必要时可精确到分钟如 `YYYY-MM-DD-HHMM-slug.md`）。
+  - 后接简明英文短横线命名（slug），如 `node-26-min-version-bump.md`。
 
 ---
 
