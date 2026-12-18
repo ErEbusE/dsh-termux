@@ -39,10 +39,10 @@
     <g class="s1">
       <text x="38.6" y="165.5" fill="#41c977" xml:space="preserve">✓</text>
       <text x="63.5" y="165.5" fill="#cfd3d6" xml:space="preserve">Patch set  </text>
-      <text x="163.1" y="165.5" fill="#f9fafb" xml:space="preserve">current (v2.1.1)</text>
+      <text x="163.1" y="165.5" fill="#f9fafb" xml:space="preserve">current (v2.2.0)</text>
       <text x="38.6" y="185.0" fill="#7aaaff" xml:space="preserve">·</text>
       <text x="63.5" y="185.0" fill="#81858c" xml:space="preserve">Installed  </text>
-      <text x="163.1" y="185.0" fill="#cfd3d6" xml:space="preserve">dsh 0.3.0-rc.3 (dsh-termux v2.1.1 · Node v24.23.0)</text>
+      <text x="163.1" y="185.0" fill="#cfd3d6" xml:space="preserve">dsh 0.3.0-rc.3 (dsh-termux v2.2.0 · Node v24.23.0)</text>
       <text x="38.6" y="204.5" fill="#41c977" xml:space="preserve">✓</text>
       <text x="63.5" y="204.5" fill="#cfd3d6" xml:space="preserve">Registry   </text>
       <text x="163.1" y="204.5" fill="#f9fafb" xml:space="preserve">npm dist-tags fetched</text>
@@ -106,7 +106,7 @@
       <rect x="146.5" y="426.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
       <line x1="174.7" y1="368.0" x2="174.7" y2="441.0" stroke="#61666b" stroke-width="1.2"/>
       <text x="196.3" y="380.0" fill="#f9fafb" font-weight="700" xml:space="preserve">DeepSeek Harness</text>
-      <text x="345.7" y="380.0" fill="#7aaaff" xml:space="preserve">v2.1.1</text>
+      <text x="345.7" y="380.0" fill="#7aaaff" xml:space="preserve">v2.2.0</text>
       <text x="196.3" y="399.5" fill="#f9fafb" xml:space="preserve">dsh 0.3.0-rc.3 -&gt; 0.3.0-rc.4</text>
       <text x="196.3" y="419.0" fill="#cfd3d6" xml:space="preserve">Node v24.23.0 · Termux arm64</text>
       <text x="196.3" y="438.5" fill="#81858c" xml:space="preserve">Agent = Model + Harness</text>

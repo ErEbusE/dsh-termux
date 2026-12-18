@@ -290,7 +290,7 @@
       <rect x="146.5" y="562.5" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
       <line x1="174.7" y1="504.5" x2="174.7" y2="577.5" stroke="#61666b" stroke-width="1.2"/>
       <text x="196.3" y="516.5" fill="#f9fafb" font-weight="700" xml:space="preserve">DeepSeek Harness</text>
-      <text x="345.7" y="516.5" fill="#7aaaff" xml:space="preserve">v2.1.1</text>
+      <text x="345.7" y="516.5" fill="#7aaaff" xml:space="preserve">v2.2.0</text>
       <text x="196.3" y="536.0" fill="#cfd3d6" xml:space="preserve">dsh 0.3.0-rc.4</text>
       <text x="320.8" y="536.0" fill="#61666b" xml:space="preserve">·</text>
       <text x="337.4" y="536.0" fill="#cfd3d6" xml:space="preserve">Node v24.23.0</text>
