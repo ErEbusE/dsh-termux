@@ -29,7 +29,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 ASSETS = REPO / "assets"
 
-# DeepSeek Harness official palette (matches packaging/install.sh & scripts/update.sh)
+# DeepSeek Harness official palette (matches the shared UI block in lib/common.sh)
 DS_BLUE_500 = "#3964fe"
 DS_BLUE_450 = "#5686fe"
 DS_BLUE_300 = "#7aaaff"
@@ -49,7 +49,7 @@ UI_FONT_STACK = (
     "Helvetica, Arial, sans-serif"
 )
 
-# Exact 4-row `dsh` pixel-block art from packaging/install.sh (lines 676-683).
+# Exact 4-row `dsh` pixel-block art from ui_brand_banner in lib/common.sh.
 # Each character cell maps to 2 vertical half-blocks (top, bottom):
 #   '█' = (solid, solid), '▀' = (solid, empty), '▄' = (empty, solid),
 #   '░' = (shade, shade), ' ' = (empty, empty).
@@ -142,7 +142,7 @@ def generate_logo(theme: str) -> str:
         render_dsh_pixel_mark(ox=26.0, oy=26.0, cell_w=7.6, half_h=7.2, rx=1.4, use_gradient_id="dshBlue")
     )
 
-    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 104" width="480" height="104" role="img" aria-label="dsh-termux — DeepSeek Harness on Android Termux">
+    return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 104" width="540" height="104" role="img" aria-label="dsh-termux — DeepSeek Harness on Android Termux">
   <defs>
     <linearGradient id="dshBlue" x1="0%" y1="0%" x2="0%" y2="100%">
       <stop offset="0%" stop-color="{DS_BLUE_500}"/>
@@ -170,11 +170,11 @@ def generate_logo(theme: str) -> str:
   <!-- Wordmark & subtitle -->
   <g font-family="{UI_FONT_STACK}">
     <text x="188" y="49" font-size="25" font-weight="700" letter-spacing="-0.4" fill="{title_fill}"><tspan fill="{diamond_fill}" font-size="20">◆</tspan><tspan dx="8">dsh-termux</tspan></text>
-    <text x="188" y="71" font-size="12.5" font-weight="500" fill="{sub_fill}" font-family="{FONT_STACK}">Android arm64 · glibc runtime · zero root</text>
+    <text x="188" y="71" font-size="12" font-weight="500" fill="{sub_fill}" font-family="{FONT_STACK}">Android arm64 · glibc runtime · zero root</text>
   </g>
 
   <!-- Subtle 4-tone DeepSeek progress accent -->
-  <rect x="188" y="81" width="268" height="3" rx="1.5" fill="url(#dshBar)" opacity="0.88"/>
+  <rect x="188" y="81" width="320" height="3" rx="1.5" fill="url(#dshBar)" opacity="0.88"/>
 </svg>
 """
 

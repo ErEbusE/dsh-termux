@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
     <source media="(prefers-color-scheme: light)" srcset="assets/logo-light.svg">
-    <img alt="dsh-termux" src="assets/logo-dark.svg" width="480">
+    <img alt="dsh-termux" src="assets/logo-dark.svg" width="540">
   </picture>
 
   <p>Run <a href="https://github.com/deepseek-ai/deepseek-harness">DeepSeek Harness</a> (<code>dsh</code>) on Termux (Android arm64), <strong>no root required</strong>.</p>
