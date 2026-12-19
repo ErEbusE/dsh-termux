@@ -233,6 +233,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.id.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
           name: ${{ steps.id.outputs.tag }} (dsh ${{ steps.id.outputs.ver }} source)
           prerelease: true
           body_path: prerelease-body.md

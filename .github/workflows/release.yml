@@ -185,6 +185,8 @@ jobs:
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ steps.meta.outputs.full_sha }}
+          fail_on_unmatched_files: true
           name: ${{ steps.meta.outputs.tag }} (dsh ${{ steps.dshver.outputs.dsh_resolved }})
           body_path: release-body.md
           generate_release_notes: true
