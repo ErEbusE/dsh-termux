@@ -7,10 +7,20 @@
 
 ### 主要变更
 
-- **修复 `dsh update patches` 自覆写脚本导致的末尾语法报错**：
-  - 在 `lib/common.sh` 新增原子安装原语（`dsh_atomic_install_file`、`dsh_atomic_install_dir`、`dsh_install_machinery`），并统一收口 `scripts/update.sh`、`scripts/setup.sh` 与 `scripts/staging.sh` 的运行时文件写入：单文件经同目录临时目录暂存后 `mv -f` 原子换新 inode，`patches/` 目录切换失败自动回滚，避免 `cp` 原地覆写正在执行的 Bash 脚本导致读出新文件尾部残段。
-  - `scripts/update.sh` 末尾子命令调度收口为单个复合块（`{ case ... esac; exit $?; }`），确保 Bash 在执行任何自更新前已完成整本解析并在块内退出；同时在 `cmd_patches` 调用 `rewrite_launcher` 前于父 Shell 重载新版 `lib/common.sh`，保证交互终端（TTY）下新包装器模板即时生效。
-- 内置 `@deepseek-ai/dsh` 维持 `0.3.0-rc.4`。
+- **更新器自更新防自覆写与可靠性加固**：
+  - 运行时组件（`lib/`、`scripts/update.sh`、`patches/`、`VERSION`、`NODE_VERSION`）改为经同目录暂存原子换新 inode 替换，并在 `scripts/update.sh` 末尾收口为复合块执行，消除 `dsh update patches` 自覆写脚本引发的末尾语法报错；TTY 模式下重写启动器前会重载新版 `lib/common.sh`。
+  - 修复错误传播被吞掉导致的假成功：`_apply_refreshed_patch_set`、`_reverse_old_patch_set`、`configure_glibc_node`、`configure_glibc_app_binaries` 与 `dsh_install_machinery` 全部显式返回失败状态并清理暂存文件。
+  - 自定义 `--prefix` / `--bin` 安装路径显式绑定到 `dsh update`（通过 wrapper 导出 `DSH_RUNTIME_DIR`、`DSH_APP_DIR` 及 `DSH_BIN_DIR`），避免误操作默认运行时。
+  - `dsh update check` 收紧为严格只读（不再改写 Node ELF）；`dsh update node` 不再在未重打补丁的情况下静默刷新 `VERSION`/`patches/`，并增加内置 `npm-cli.js` 完整性校验；`dsh-staging` wrapper 固定 `DSH_HOME`，防止继承生产环境变量。
+- **修复 `createIfAbsent` 在 Android SELinux 下的并发排他创建竞态**：
+  - `dsh-util-file-operations-link-fallback.patch` 与 `dsh-exec-host-daemon-link-fallback.patch` 在 `link(2)` 被拒绝时改用 `fs.copyFile(..., COPYFILE_EXCL)`（内核 `O_CREAT | O_EXCL`），保留并发排他创建与 `EEXIST` 语义。
+- **统一共享 CLI 视觉组件**：
+  - 共享终端 UI 收口到 `lib/common.sh` 的最小 `dsh-ui-embed` 核心块（`packaging/install.sh` 内嵌同步并由静态测试校验零漂移），`scripts/` 下本地安装与 `staging.sh` 脚本统一使用共享 `ui_*` 组件。
+  - `USE_COLOR` 判定收紧为 `[ -t 1 ]` 防止管道输出混入 ANSI 转义码；通过 `DSH_SUBSTAGE=1` 避免 `setup.sh` / `staging.sh` 嵌套调用重复打印完整横幅与误导性 `Next` 提示；补齐 `ui_rail` 无末尾换行及 `staging.sh <subcmd> -h` 输出边界。
+- **文档、资源与 CI 改进**：
+  - 修复 README Logo SVG 在部分字体下截断 `zero root` 的问题（`viewBox` 扩至 `540x104`），同步更新双语 README 与演示 SVG。
+  - `release.yml` 与 `pre-release.yml` 显式绑定 `target_commitish` 并开启 `fail_on_unmatched_files: true`；修正 `dsh_floor_refusal` 与 `packaging/build-patchset.sh` 中过时的 `-p` / `--self` 说明。
+- 内置 `@deepseek-ai/dsh` 维持 `0.3.0-rc.4`，内置 Node.js 维持 LTS `24.23.0`。
 
 ### 升级注意
 
