@@ -106,7 +106,44 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
         ),
       (err) => err && err.code === "FS_NOT_OBSERVED"
     );
-    console.log("OK [probe]: dsh-util-file-operations createIfAbsent falls back to rename on EACCES: link");
+    // Concurrent race: two createIfAbsent callers passing inspectTemp together
+    // must still produce exactly 1 success and 1 FS_NOT_OBSERVED via COPYFILE_EXCL.
+    for (let round = 0; round < 5; round++) {
+      const raceDest = path.join(tmpDir, `fs-local-race-${round}.txt`);
+      let arrived = 0;
+      let release;
+      const gate = new Promise((resolve) => { release = resolve; });
+      const barrier = async () => {
+        arrived += 1;
+        if (arrived === 2) release();
+        await gate;
+      };
+      const attempt = (body) =>
+        fileOperation(
+          {
+            op: "write",
+            path: raceDest,
+            display: raceDest,
+            content: body,
+            expected: { kind: "createIfAbsent" },
+            basisMaxBytes: 1024,
+          },
+          {
+            fs: fsPromises,
+            path,
+            platform: process.platform,
+            cwd: tmpDir,
+            hooks: { linkFile: eaccesLink, inspectTemp: barrier },
+          }
+        );
+      const settled = await Promise.allSettled([attempt("writer-a\n"), attempt("writer-b\n")]);
+      const ok = settled.filter((r) => r.status === "fulfilled");
+      const err = settled.filter((r) => r.status === "rejected");
+      assert.equal(ok.length, 1, `race round ${round}: expected 1 create winner, got ${ok.length}`);
+      assert.equal(err.length, 1, `race round ${round}: expected 1 rejection, got ${err.length}`);
+      assert.equal(err[0].reason?.code, "FS_NOT_OBSERVED", `race round ${round}: unexpected error ${err[0].reason?.code}`);
+    }
+    console.log("OK [probe]: dsh-util-file-operations createIfAbsent falls back to copyFile(COPYFILE_EXCL) on EACCES: link (concurrent race verified)");
   } else {
     const { LocalFileSystem } = await import(pkgUrl("@deepseek-ai/dsh-fs-local/lib/index.js"));
     const receiver = {

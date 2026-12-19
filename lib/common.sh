@@ -420,7 +420,11 @@ configure_glibc_node() {
     echo "!! configure_glibc_node: the patched Node does not run; Node left unchanged" >&2
     return 1
   fi
-  mv -f "$staged" "$node_bin"
+  if ! mv -f "$staged" "$node_bin"; then
+    rm -f "$staged"
+    echo "!! configure_glibc_node: failed to replace $node_bin; Node left unchanged" >&2
+    return 1
+  fi
   echo "    Node configured for direct exec: $version"
 }
 
@@ -464,7 +468,11 @@ configure_glibc_app_binaries() {
       echo "!! configure_glibc_app_binaries: patchelf failed on $bin" >&2
       return 1
     fi
-    mv -f "$staged" "$bin"
+    if ! mv -f "$staged" "$bin"; then
+      rm -f "$staged"
+      echo "!! configure_glibc_app_binaries: failed to replace $bin" >&2
+      return 1
+    fi
   done
 }
 
@@ -538,7 +546,7 @@ DSH_OPENER
 # native-path-opener reads it directly, so one variable fixes both without
 # patching dsh.
 #
-#   write_dsh_wrapper <wrapper_path> <node_bin> <dsh_bin> [updater_path]
+#   write_dsh_wrapper <wrapper_path> <node_bin> <dsh_bin> [updater_path] [bin_dir]
 #
 # With <updater_path> set, the wrapper also owns a `dsh update` shortcut: when
 # the FIRST argument is exactly "update", it execs bash on that updater with
@@ -556,11 +564,18 @@ DSH_OPENER
 # exactly one copy of these texts — no need to mirror them (CI verifies
 # install.sh delegates instead of duplicating).
 write_dsh_wrapper() {
-  local wrapper="$1" node_bin="$2" dsh_bin="$3" updater="${4:-}"
-  local bin_dir opener
+  local wrapper="$1" node_bin="$2" dsh_bin="$3" updater="${4:-}" bin_dir_arg="${5:-}"
+  local bin_dir opener runtime_dir app_dir
   bin_dir="$(dirname "$wrapper")"
   mkdir -p "$bin_dir"
   opener="$(cd "$bin_dir" && pwd)/dsh-open"
+  runtime_dir="$(cd "$bin_dir/.." && pwd)"
+  case "$dsh_bin" in
+    */node_modules/@deepseek-ai/dsh/lib/bin.js)
+      app_dir="${dsh_bin%/node_modules/@deepseek-ai/dsh/lib/bin.js}" ;;
+    *)
+      app_dir="$runtime_dir/app" ;;
+  esac
   write_dsh_opener "$opener"
   cat > "$wrapper" << 'DSH_WRAPPER_HEAD'
 #!/data/data/com.termux/files/usr/bin/bash
@@ -600,6 +615,13 @@ DSH_WRAPPER_HEAD
 if [ "\${1:-}" = "update" ]; then
   if [ -f "${updater}" ]; then
     shift
+    export DSH_RUNTIME_DIR="${runtime_dir}"
+    export DSH_APP_DIR="${app_dir}"
+DSH_WRAPPER_UPDATE
+    if [ -n "$bin_dir_arg" ]; then
+      printf '    export DSH_BIN_DIR="%s"\n' "$bin_dir_arg" >> "$wrapper"
+    fi
+    cat >> "$wrapper" << DSH_WRAPPER_UPDATE_EXEC
     exec bash "${updater}" "\$@"
   fi
   echo "dsh update: updater script not found at ${updater}" >&2
@@ -607,7 +629,7 @@ if [ "\${1:-}" = "update" ]; then
   exit 127
 fi
 
-DSH_WRAPPER_UPDATE
+DSH_WRAPPER_UPDATE_EXEC
   fi
   printf 'exec "%s" --expose-internals "%s" "$@"\n' "$node_bin" "$dsh_bin" >> "$wrapper"
   chmod +x "$wrapper"
@@ -716,8 +738,8 @@ dsh_floor_refusal() {
     echo "   An older dsh installs from its own release tarball — first confirm that a"
     echo "   release carrying that dsh version (and its runtime asset) exists:"
     echo "     https://github.com/$DSH_REPO/releases"
-    echo "   then either pick one interactively:  bash install.sh -p"
-    echo "   or name it explicitly:               DSH_RELEASE=<release-tag> bash install.sh"
+    echo "   then install by release tag:         DSH_RELEASE=<release-tag> bash install.sh"
+    echo "   or from a downloaded tarball:        bash install.sh -p <tarball>"
     echo "   A version on npm does not imply a matching release; without one that dsh"
     echo "   version cannot be installed by this project at all."
     echo "   Otherwise choose a version at or above $DSH_NPM_SUPPORT_FLOOR."
@@ -1044,13 +1066,13 @@ dsh_atomic_install_dir() {
 # VERSION, optional NODE_VERSION) from <stage_dir> into <target_dir>.
 dsh_install_machinery() {
   local stage="$1" target="$2"
-  mkdir -p "$target/lib" "$target/scripts"
-  dsh_atomic_install_file "$stage/lib/common.sh" "$target/lib/common.sh"
-  dsh_atomic_install_file "$stage/lib/patches.sh" "$target/lib/patches.sh"
-  dsh_atomic_install_file "$stage/scripts/update.sh" "$target/scripts/update.sh"
-  dsh_atomic_install_dir "$stage/patches" "$target/patches"
-  dsh_atomic_install_file "$stage/VERSION" "$target/VERSION"
+  mkdir -p "$target/lib" "$target/scripts" || return 1
+  dsh_atomic_install_file "$stage/lib/common.sh" "$target/lib/common.sh" || return 1
+  dsh_atomic_install_file "$stage/lib/patches.sh" "$target/lib/patches.sh" || return 1
+  dsh_atomic_install_file "$stage/scripts/update.sh" "$target/scripts/update.sh" || return 1
+  dsh_atomic_install_dir "$stage/patches" "$target/patches" || return 1
+  dsh_atomic_install_file "$stage/VERSION" "$target/VERSION" || return 1
   if [ -f "$stage/NODE_VERSION" ]; then
-    dsh_atomic_install_file "$stage/NODE_VERSION" "$target/NODE_VERSION"
+    dsh_atomic_install_file "$stage/NODE_VERSION" "$target/NODE_VERSION" || return 1
   fi
 }

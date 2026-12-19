@@ -51,7 +51,19 @@ got="$(bash "$WDIR/dsh-up" update -t next -y)"
 if grep -q '"update"' "$WDIR/dsh"; then
   fail "three-arg wrapper unexpectedly emitted update hook"
 fi
-echo "OK: wrapper generator (direct exec + BROWSER + update shortcut)"
+
+# Custom install paths must be forwarded to the updater (ignoring conflicting env).
+mkdir -p "$WDIR/custom-rt/bin" "$WDIR/custom-bin"
+printf '%s\n' '#!/bin/sh' 'printf "RT=%s APP=%s BIN=%s ARGS=%s\n" "${DSH_RUNTIME_DIR:-}" "${DSH_APP_DIR:-}" "${DSH_BIN_DIR:-}" "$*"' > "$WDIR/fake-env-updater.sh"
+chmod +x "$WDIR/fake-env-updater.sh"
+write_dsh_wrapper "$WDIR/custom-rt/bin/dsh" /fake/node \
+  "$WDIR/custom-rt/app/node_modules/@deepseek-ai/dsh/lib/bin.js" \
+  "$WDIR/fake-env-updater.sh" "$WDIR/custom-bin"
+env_got="$(DSH_RUNTIME_DIR=/wrong/rt DSH_APP_DIR=/wrong/app DSH_BIN_DIR=/wrong/bin \
+  bash "$WDIR/custom-rt/bin/dsh" update check)"
+[ "$env_got" = "RT=$WDIR/custom-rt APP=$WDIR/custom-rt/app BIN=$WDIR/custom-bin ARGS=check" ] \
+  || fail "wrapper did not forward custom paths to updater: '$env_got'"
+echo "OK: wrapper generator (direct exec + BROWSER + update shortcut + custom path binding)"
 
 # --- 2. $BROWSER opener dispatch (URL vs file path) -------------------------
 mkdir -p "$WDIR/stub"
@@ -286,7 +298,23 @@ DSH_PROD_HOME="$ST_PROD" DSH_STAGING_HOME="$ST_HOME" DSH_STAGING_DIR="$ST_RT" DS
 DSH_PROD_HOME="$ST_PROD" DSH_STAGING_HOME="$ST_HOME" DSH_STAGING_DIR="$ST_RT" DSH_BIN_DIR="$ST_BIN" \
   bash "$REPO/scripts/staging.sh" clean --all >/dev/null
 [ ! -d "$ST_HOME" ] || fail "staging clean --all did not remove STAGING_HOME"
-echo "OK: scripts/staging.sh (sync-creds 0600 one-way isolation + clean)"
+# staging wrapper must hard-pin DSH_HOME (never inherit a live prod DSH_HOME).
+ST_WRAP_DIR="$TMP/st-wrap-check"
+mkdir -p "$ST_WRAP_DIR/bin"
+# shellcheck disable=SC2016
+(
+  ST_FN="$(sed -n '/^write_staging_wrapper() {/,/^}/p' "$REPO/scripts/staging.sh")"
+  # shellcheck disable=SC2034  # consumed inside eval'd write_staging_wrapper
+  CMD_NAME="dsh-staging"
+  eval "$ST_FN"
+  write_staging_wrapper "$ST_WRAP_DIR/bin/dsh-staging" /fake/node /fake/bin.js "$TMP/pinned-st-home" "$ST_WRAP_DIR/scripts/update.sh"
+)
+grep -qF "export DSH_HOME=\"$TMP/pinned-st-home\"" "$ST_WRAP_DIR/bin/dsh-staging" \
+  || fail "staging wrapper does not hard-pin DSH_HOME"
+if grep -qF '${DSH_HOME:-' "$ST_WRAP_DIR/bin/dsh-staging"; then
+  fail "staging wrapper still inherits external DSH_HOME"
+fi
+echo "OK: scripts/staging.sh (sync-creds 0600 one-way isolation + clean + pinned DSH_HOME)"
 
 # --- 7. packaging/install.sh & scripts/update.sh CLI contracts --------------
 inst_help="$(bash "$REPO/packaging/install.sh" -h)"
@@ -1061,4 +1089,101 @@ assert "syntax error" not in plain.lower(), f"TTY update.sh patches hit syntax e
 wrapper = open(os.path.join(rt, "bin", "dsh"), "r", encoding="utf-8").read()
 assert "# dsh-refreshed-common-wrapper-test" in wrapper, f"rewrite_launcher did not pick up refreshed common.sh in TTY mode:\n{wrapper}"
 PY
-echo "OK: scripts/update.sh offline mock E2E (check, patches --from, atomic self-update, TTY reload, node --from/SHA-256/auto-upgrade, floor guard, staging isolation, TTY help & errors)"
+
+# 11j. Reliability regressions: mv failure, _apply_refreshed_patch_set failure,
+# read-only `check`, `node --from` missing npm, `update node` not refreshing patches.
+# (a) configure_glibc_node must propagate mv failure even when called in `if ! ...`
+MV_DIR="$TMP/mv-fail-test"
+mkdir -p "$MV_DIR/bin" "$MV_DIR/glibc/lib"
+: > "$MV_DIR/glibc/lib/ld-linux-aarch64.so.1"
+cat > "$MV_DIR/node" <<'MVNODE'
+#!/bin/sh
+echo "v24.23.0"
+MVNODE
+chmod +x "$MV_DIR/node"
+cat > "$MV_DIR/bin/patchelf" <<'MVPE'
+#!/bin/sh
+if [ "${1:-}" = "--print-interpreter" ]; then echo "/lib/ld-linux-aarch64.so.1"; fi
+exit 0
+MVPE
+cat > "$MV_DIR/bin/mv" <<'MVMV'
+#!/bin/sh
+exit 1
+MVMV
+chmod +x "$MV_DIR/bin/patchelf" "$MV_DIR/bin/mv"
+mv_rc=0
+if ! PATH="$MV_DIR/bin:$PATH" GLIBC_PREFIX="$MV_DIR/glibc" configure_glibc_node "$MV_DIR/node" >/dev/null 2>&1; then
+  mv_rc=1
+fi
+[ "$mv_rc" = "1" ] || fail "configure_glibc_node masked mv failure under if !"
+[ -z "$(find "$MV_DIR" -maxdepth 1 -name 'node.dsh-configure.*')" ] \
+  || fail "configure_glibc_node left staged file behind after mv failure"
+
+# (b) update.sh patches must fail loudly when dsh_apply_patch_set fails (no false success)
+FAIL_PATCH_SRC="$TMP/upd-bad-patch"
+FAIL_PATCH_RT="$TMP/upd-bad-patch-rt"
+rm -rf "$FAIL_PATCH_SRC" "$FAIL_PATCH_RT"
+cp -R "$U_FROM" "$FAIL_PATCH_SRC"
+cp -R "$U_RT" "$FAIL_PATCH_RT"
+printf '9.9.99-badpatch\n' > "$FAIL_PATCH_SRC/VERSION"
+cat > "$FAIL_PATCH_SRC/patches/mock-fix.patch" <<'BADPATCH'
+diff --git a/dsh-mock/lib/index.js b/dsh-mock/lib/index.js
+index 1111111..2222222 100644
+--- a/dsh-mock/lib/index.js
++++ b/dsh-mock/lib/index.js
+@@ -1 +1 @@
+-this line definitely does not match target
++replaced
+BADPATCH
+bad_patch_rc=0
+bad_patch_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$FAIL_PATCH_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$FAIL_PATCH_RT/scripts/update.sh" patches --from "$FAIL_PATCH_SRC" 2>&1)" || bad_patch_rc=$?
+[ "$bad_patch_rc" -ne 0 ] || fail "update.sh patches falsely succeeded on unapplicable patch: $bad_patch_out"
+if grep -qF 'Patch set refreshed' <<< "$bad_patch_out"; then
+  fail "update.sh patches printed 'Patch set refreshed' on failure: $bad_patch_out"
+fi
+
+# (c) update.sh check must be strictly read-only (never rewrite Node binary inode)
+RO_TOOLS="$TMP/ro-tools"
+mkdir -p "$RO_TOOLS"
+cp -R "$U_TOOLS/"* "$RO_TOOLS/"
+cat > "$RO_TOOLS/patchelf" <<'ROPE'
+#!/bin/sh
+if [ "${1:-}" = "--print-interpreter" ]; then echo "/lib/ld-linux-aarch64.so.1"; fi
+exit 0
+ROPE
+chmod +x "$RO_TOOLS/patchelf"
+ro_ino_before="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$U_RT/node/bin/node")"
+PATH="$RO_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT/scripts/update.sh" check >/dev/null
+ro_ino_after="$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_ino)' "$U_RT/node/bin/node")"
+[ "$ro_ino_before" = "$ro_ino_after" ] || fail "update.sh check mutated Node inode ($ro_ino_before -> $ro_ino_after)"
+
+# (d) update.sh node --from must reject a Node directory missing bundled npm-cli.js
+NO_NPM_NODE="$TMP/node-no-npm"
+mkdir -p "$NO_NPM_NODE/bin"
+cat > "$NO_NPM_NODE/bin/node" <<'NONPM'
+#!/bin/sh
+echo "v24.23.0"
+NONPM
+chmod +x "$NO_NPM_NODE/bin/node"
+no_npm_rc=0
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT/scripts/update.sh" node --from "$NO_NPM_NODE" -y >/dev/null 2>&1 || no_npm_rc=$?
+[ "$no_npm_rc" -ne 0 ] || fail "update.sh node --from accepted Node dir without npm-cli.js"
+
+# (e) update.sh node must NOT auto-refresh machinery/VERSION without re-applying patches
+NO_AUTO_RT="$TMP/upd-node-no-auto"
+rm -rf "$NO_AUTO_RT"
+cp -R "$U_RT" "$NO_AUTO_RT"
+printf '1.0.0-old\n' > "$NO_AUTO_RT/VERSION"
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$NO_AUTO_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$NO_AUTO_RT/scripts/update.sh" node -v 24.23.0 -y >/dev/null
+[ "$(tr -d '[:space:]' < "$NO_AUTO_RT/VERSION")" = "1.0.0-old" ] \
+  || fail "update.sh node unexpectedly modified VERSION without re-applying patches"
+
+echo "OK: scripts/update.sh offline mock E2E (check read-only, patches --from/failure propagation, atomic self-update, TTY reload, node --from/npm check/SHA-256/auto-upgrade/no machinery drift, floor guard, staging isolation, TTY help & errors)"

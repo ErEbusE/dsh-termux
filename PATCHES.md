@@ -26,7 +26,7 @@
 
 ### 1. 硬链接 EACCES 回退
 
-Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 9 个补丁在平台拒绝硬链接时回退到同文件系统原子 `rename()` / `renameSync()`（不改动 `EEXIST` 等原有语义）：
+Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 9 个补丁在平台拒绝硬链接时做兼容回退：其中 `dsh-util-file-operations` 与 `dsh-exec-host` 守护进程的 `createIfAbsent` 路径使用 `fs.copyFile(..., COPYFILE_EXCL)`（内核 `O_CREAT | O_EXCL`）以保留并发排他创建与 `EEXIST` 语义；其余路径在进程/跨进程锁保护下或原子替换语义下回退到同文件系统 `rename()` / `renameSync()`：
 
 | 补丁文件 | 目标文件 | 说明 |
 |---|---|---|
@@ -34,8 +34,8 @@ Android 内核 SELinux 禁止在应用私有存储内调用 `link(2)`。以下 9
 | `dsh-session-persistence-jsonl-migration-link-fallback.patch` | `dsh-session-persistence-jsonl/lib/index.js` | 旧会话格式迁移发布（`publishCurrentExclusive`，条件应用） |
 | `dsh-session-persistence-jsonl-worker-link-fallback.patch` | `dsh-session-persistence-jsonl/lib/worker.cjs` | 迁移校验 Worker 内同路径副本（条件应用） |
 | `dsh-fs-local-link-fallback.patch` | `dsh-fs-local/lib/index.js` | `0.2.2`–`0.2.3-alpha.3` `writeFileAtomic` 的 `options.createIfAbsent` 发布路径（条件应用） |
-| `dsh-util-file-operations-link-fallback.patch` | `dsh-util-file-operations/lib/index.js` | `0.2.3-alpha.4+` 共享文件操作 `publish` 的 `createIfAbsent` 发布路径（条件应用；仅使用函数内局部变量以兼容远端环境源码求值） |
-| `dsh-exec-host-daemon-link-fallback.patch` | `dsh-exec-host/lib/daemon.js` | `0.3.0+` `dsh-exec-host` 打包守护进程内嵌的 `fileOperation` `createIfAbsent` 发布路径（条件应用；仅使用函数内局部变量） |
+| `dsh-util-file-operations-link-fallback.patch` | `dsh-util-file-operations/lib/index.js` | `0.2.3-alpha.4+` 共享文件操作 `publish` 的 `createIfAbsent` 发布路径（条件应用；回退到 `fs.copyFile(..., COPYFILE_EXCL)` 保留并发排他性；仅使用函数内局部变量以兼容远端环境源码求值） |
+| `dsh-exec-host-daemon-link-fallback.patch` | `dsh-exec-host/lib/daemon.js` | `0.3.0+` `dsh-exec-host` 打包守护进程内嵌的 `fileOperation` `createIfAbsent` 发布路径（条件应用；回退到 `fs.copyFile(..., COPYFILE_EXCL)` 保留并发排他性；仅使用函数内局部变量） |
 | `dsh-exec-host-ssh-link-fallback.patch` | `dsh-exec-host-ssh/lib/index.js` | `0.3.0+` SSH 远端引导脚本首次落盘 `daemon.js` 的 `fs.linkSync` 回退（条件应用；兼容 SSH 连接另一台 Termux 设备，持锁下先确认目标不存在再 `renameSync`） |
 | `dsh-session-persistence-sqlite-link-fallback.patch` | `dsh-session-persistence-sqlite/lib/index.js` | `0.2.3+` SQLite 会话归档与路由标记发布（条件应用） |
 | `dsh-experimental-liveshare-link-fallback.patch` | `dsh-experimental-liveshare/lib/index.js` | `0.2.3+` LiveShare `publishClaim` 的 `linkSync`（条件应用） |

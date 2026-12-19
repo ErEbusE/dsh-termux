@@ -64,7 +64,7 @@ WRAPPER="$RUNTIME_DIR/bin/dsh"
 UPDATER="$RUNTIME_DIR/scripts/update.sh"
 [ -f "$UPDATER" ] || UPDATER="$BASE_DIR/scripts/update.sh"
 
-write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$UPDATER"
+write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$UPDATER" "$BIN_DIR"
 ui_ok "Launcher" "$(dsh_display_path "$WRAPPER")"
 ui_info "Opener" "$(dsh_display_path "$RUNTIME_DIR/bin/dsh-open") (\$BROWSER handoff)"
 

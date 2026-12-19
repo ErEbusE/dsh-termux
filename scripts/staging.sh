@@ -73,7 +73,7 @@ unset LD_PRELOAD
 export PATH="/data/data/com.termux/files/usr/glibc/bin:$PATH"
 DSH_STAGING_HEAD
 
-  printf 'export DSH_HOME="${DSH_HOME:-%s}"\n' "$staging_home" >> "$wrapper"
+  printf 'export DSH_HOME="%s"\n' "$staging_home" >> "$wrapper"
   printf 'if [ -z "${BROWSER:-}" ] && [ -x "%s" ]; then export BROWSER="%s"; fi\n\n' \
     "$opener" "$opener" >> "$wrapper"
   if [ -n "$updater" ]; then

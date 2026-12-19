@@ -2,8 +2,8 @@
 # build-patchset.sh — pack the self-update patch set exactly as the release
 # asset dsh-termux-patches.tar.gz is laid out.
 #
-# The asset is what `dsh update --self` downloads and what `--patch-set`
-# consumes: lib/{common,patches}.sh + scripts/update.sh + patches/ + VERSION.
+# The asset is what `dsh update patches` downloads and what `dsh update patches --from`
+# consumes: lib/{common,patches}.sh + scripts/update.sh + patches/ + VERSION + NODE_VERSION.
 # Keeping the member list in ONE place means the release and a locally built
 # test package can never drift apart.
 #

@@ -454,7 +454,7 @@ rewrite_launcher() {
     write_dsh_opener "$RUNTIME_DIR/bin/dsh-open"
     return 0
   fi
-  write_dsh_wrapper "$wrapper" "$NODE_BIN" "$dsh_bin" "$updater"
+  write_dsh_wrapper "$wrapper" "$NODE_BIN" "$dsh_bin" "$updater" "$BIN_DIR"
   mkdir -p "$BIN_DIR"
   ln -sf "$wrapper" "$BIN_DIR/dsh"
 }
@@ -470,7 +470,6 @@ _fetch_check_remote() {
 cmd_check() {
   ui_header "Update Check"
   require_runtime
-  configure_glibc_node "$NODE_BIN" >/dev/null 2>&1 || true
 
   local work proj_ver node_ver dsh_ver latest_tag tags_json
   make_work_dir work "check"
@@ -538,17 +537,17 @@ cmd_check() {
 _reverse_old_patch_set() {
   local old_set="$1"
   # shellcheck disable=SC1091
-  source "$old_set/registry.sh"
-  dsh_reverse_patch_set "$APP_DIR" "$old_set/patches"
+  source "$old_set/registry.sh" || return 1
+  dsh_reverse_patch_set "$APP_DIR" "$old_set/patches" || return 1
 }
 
 _apply_refreshed_patch_set() {
   # shellcheck disable=SC1091
-  source "$RUNTIME_DIR/lib/common.sh"
+  source "$RUNTIME_DIR/lib/common.sh" || return 1
   # shellcheck disable=SC1091
-  source "$RUNTIME_DIR/lib/patches.sh"
-  dsh_apply_patch_set "$APP_DIR" "$RUNTIME_DIR/patches"
-  configure_glibc_app_binaries "$APP_DIR"
+  source "$RUNTIME_DIR/lib/patches.sh" || return 1
+  dsh_apply_patch_set "$APP_DIR" "$RUNTIME_DIR/patches" || return 1
+  configure_glibc_app_binaries "$APP_DIR" || return 1
 }
 
 cmd_patches() {
@@ -785,6 +784,11 @@ _stage_and_swap_node() {
     echo "!! staged Node.js missing executable bin/node" >&2
     return 1
   fi
+  if [ ! -f "$staged/lib/node_modules/npm/bin/npm-cli.js" ]; then
+    rm -rf "$staged"
+    echo "!! staged Node.js missing bundled npm (lib/node_modules/npm/bin/npm-cli.js)" >&2
+    return 1
+  fi
 
   if ! configure_glibc_node "$staged/bin/node"; then
     rm -rf "$staged"
@@ -884,7 +888,6 @@ cmd_node() {
     fi
     ui_ok "Node.js" "installed from $(dsh_display_path "$FROM_PATH") (${LAST_ELAPSED}s)"
   else
-    auto_refresh_machinery "$work"
     if [ -z "$target_ver" ]; then
       target_ver="$(resolve_default_node_version || true)"
       if [ -z "$target_ver" ]; then

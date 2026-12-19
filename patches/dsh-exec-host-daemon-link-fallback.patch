@@ -11,9 +11,9 @@ index 7e6053c..8cd7bfd 100644
 +				const errno = codeOf(error);
 +				const platformLinkDenied = typeof errno === "string" && ["EACCES", "EPERM", "ENOTSUP", "EOPNOTSUPP"].includes(errno);
 +				if (platformLinkDenied) try {
-+					await fs.rename(tempPath, path);
-+				} catch (renameError) {
-+					await guardedCreateFailure(renameError, path, display);
++					await fs.copyFile(tempPath, path, fs.constants?.COPYFILE_EXCL ?? 1);
++				} catch (copyError) {
++					await guardedCreateFailure(copyError, path, display);
 +				}
 +				else await guardedCreateFailure(error, path, display);
  			}

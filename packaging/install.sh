@@ -634,7 +634,7 @@ if ! configure_glibc_app_binaries "$APP_DIR" >"$WORK_DIR/app-elf.log" 2>&1; then
 fi
 
 WRAPPER="$PREFIX/bin/dsh"
-write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$PREFIX/scripts/update.sh"
+write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$PREFIX/scripts/update.sh" "$BIN_DIR"
 ui_ok "Launcher" "$(dsh_display_path "$WRAPPER") (+ dsh-open)"
 
 # --- Symlink -----------------------------------------------------------------
