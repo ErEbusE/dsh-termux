@@ -27,22 +27,22 @@ while [ $# -gt 0 ]; do
     -h|--help)
       sed -n '2,13p' "$0" >&2; exit 0 ;;
     *)
-      echo "setup.sh: unknown option: $1" >&2
-      echo "Usage: bash scripts/setup.sh [--interaction] [-y]" >&2
+      ui_err "Usage" "setup.sh: unknown option: $1"
+      ui_hint "Usage: bash scripts/setup.sh [--interaction] [-y]"
       exit 2 ;;
   esac
   shift
 done
 
-echo "==> dsh-termux installer"
-echo "    mode: ${MODE}   assume-yes: ${DSH_ASSUME_YES}"
+ui_header "Local Installer"
+ui_info "Mode" "${MODE} · auto-yes=${DSH_ASSUME_YES}"
 
 # --- Environment configuration --------------------------------------------
 # Node 版本单一事实源: 仓库根 NODE_VERSION 文件 (DSH_NODE_VERSION 仍可覆盖)。
 node_version_from_file() {
   local v
   v="$(tr -d '[:space:]' < "$BASE_DIR/NODE_VERSION" 2>/dev/null || true)"
-  [ -n "$v" ] || { echo "!! NODE_VERSION file missing/empty at $BASE_DIR/NODE_VERSION" >&2; return 1; }
+  [ -n "$v" ] || { ui_err "Node.js" "NODE_VERSION file missing/empty at $BASE_DIR/NODE_VERSION"; return 1; }
   printf '%s' "$v"
 }
 DEF_NODE_VERSION="${DSH_NODE_VERSION:-$(node_version_from_file)}"
@@ -52,8 +52,7 @@ DEF_PORT="${DSH_WEB_PORT:-3080}"
 DEF_BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
 
 if [ "$MODE" = "interaction" ]; then
-  echo
-  echo "==> Configure environment (Enter accepts the default)"
+  ui_step "Configure" "Enter accepts the default"
   ask_input DSH_RUNTIME_DIR "Runtime dir (space-free absolute path)" \
     "$DEF_RUNTIME_DIR" validate_abs_path
   ask_input DSH_NODE_VERSION "Node.js version (${DSH_NODE_VERSION_REQ})" \
@@ -72,8 +71,9 @@ else
 fi
 
 if ! node_ver_err="$(validate_node_version "$DSH_NODE_VERSION")"; then
-  echo "!! Unsupported DSH_NODE_VERSION '${DSH_NODE_VERSION}' (required: ${DSH_NODE_VERSION_REQ})." >&2
-  [ -n "$node_ver_err" ] && echo "$node_ver_err" >&2
+  ui_err "Node.js" "Unsupported DSH_NODE_VERSION '${DSH_NODE_VERSION}' (required: ${DSH_NODE_VERSION_REQ})."
+  node_ver_err="${node_ver_err#"${node_ver_err%%[![:space:]]*}"}"
+  [ -n "$node_ver_err" ] && ui_hint "$node_ver_err"
   exit 1
 fi
 DSH_NODE_VERSION="${DSH_NODE_VERSION#v}"
@@ -83,21 +83,21 @@ DSH_APP_DIR="${DSH_APP_DIR:-$DSH_RUNTIME_DIR/app}"
 
 export DSH_RUNTIME_DIR DSH_NODE_VERSION DSH_APP_DIR DSH_WEB_PORT DSH_BIN_DIR
 export DSH_ASSUME_YES
-echo "==> Using:"
-echo "    DSH_RUNTIME_DIR  = $DSH_RUNTIME_DIR"
-echo "    DSH_NODE_VERSION = $DSH_NODE_VERSION"
-echo "    DSH_APP_DIR      = $DSH_APP_DIR"
-echo "    DSH_WEB_PORT     = $DSH_WEB_PORT"
-echo "    DSH_BIN_DIR      = $DSH_BIN_DIR"
+ui_info "Runtime dir" "$(dsh_display_path "$DSH_RUNTIME_DIR")"
+ui_info "Node.js" "v${DSH_NODE_VERSION} (${DSH_NODE_VERSION_REQ})"
+ui_info "App dir" "$(dsh_display_path "$DSH_APP_DIR")"
+ui_info "Web port" "$DSH_WEB_PORT"
+ui_info "Bin dir" "$(dsh_display_path "$DSH_BIN_DIR")"
 
 # --- Pipeline --------------------------------------------------------------
 if ! ask_yes_no "Proceed with installation?"; then
-  echo "Aborted."; exit 1
+  ui_info "Status" "Aborted by user."
+  exit 1
 fi
 
-bash "$BASE_DIR/scripts/install-node.sh" || exit $?
-bash "$BASE_DIR/scripts/install-dsh.sh" || exit $?
-bash "$BASE_DIR/scripts/apply-patches.sh" || exit $?
+DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/install-node.sh" || exit $?
+DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/install-dsh.sh" || exit $?
+DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/apply-patches.sh" || exit $?
 
 # --- Make the runtime self-contained (Option A parity) ----------------------
 # Copy the updater, its helper libs and the patch set INTO the runtime dir
@@ -105,14 +105,19 @@ bash "$BASE_DIR/scripts/apply-patches.sh" || exit $?
 # the runtime-bundled copy and keeps working even if this repo checkout is
 # later moved or deleted. Option A release installs ship this exact layout in
 # their tarball; this brings Option B installs to the same shape.
-echo "==> Bundling updater + libs + patches into the runtime dir"
+ui_step "Bundle" "Bundling updater + libs + patches into $(dsh_display_path "$DSH_RUNTIME_DIR")"
 dsh_install_machinery "$BASE_DIR" "$DSH_RUNTIME_DIR"
-echo "    Updater bundled: $DSH_RUNTIME_DIR/scripts/update.sh"
-echo "    Patch set:       $DSH_RUNTIME_DIR/patches ($(set -- "$DSH_RUNTIME_DIR"/patches/*.patch; [ -e "$1" ] && echo "$#" || echo 0) patches, project $(cat "$DSH_RUNTIME_DIR/VERSION"))"
+patch_count="$(set -- "$DSH_RUNTIME_DIR"/patches/*.patch; if [ -e "$1" ]; then echo "$#"; else echo 0; fi)"
+project_ver="$(tr -d '[:space:]' < "$DSH_RUNTIME_DIR/VERSION" 2>/dev/null || echo unknown)"
+ui_ok "Bundled" "updater + libs + ${patch_count} patches (project ${project_ver})"
 
-bash "$BASE_DIR/scripts/wire-launcher.sh" || exit $?
+DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/wire-launcher.sh" || exit $?
 
-echo
-echo "==> Install complete."
-echo "    Start dsh web anytime with:  dsh web --port ${DSH_WEB_PORT}"
-echo "    Update dsh anytime with:     dsh update -t next -y"
+printf '\n'
+ui_rule
+printf '\n'
+ui_brand_banner "$project_ver" "Local install complete" "Node.js v${DSH_NODE_VERSION} · Termux arm64"
+printf '\n'
+ui_info "Next" "start a new shell (or 'exec \$SHELL') so 'dsh' resolves."
+ui_info "Start" "dsh web --port ${DSH_WEB_PORT}"
+ui_info "Update" "dsh update -y"

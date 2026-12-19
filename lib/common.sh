@@ -2,6 +2,220 @@
 # common.sh — shared helpers for the dsh-termux install, runtime, and update scripts.
 # Sourced by scripts/* and packaging/install.sh. No shebang execution.
 
+# --- Terminal UI (DeepSeek Harness palette) --------------------------------
+# Single source of truth for the CLI look. The block between the
+# dsh-ui-embed markers below is copied VERBATIM into packaging/install.sh,
+# which must render its header/download/progress standalone before any
+# tarball exists; tests/static.sh fails if the two copies ever drift.
+# Every other script sources this file and calls the shared helpers.
+# dsh-ui-embed-begin
+# shellcheck disable=SC2034  # read by older lib/common.sh sourced from pre-refactor tarballs
+DSH_UI_STYLE=1
+USE_COLOR=0
+USE_TRUECOLOR=0
+if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ] && [ -t 1 ]; then
+  USE_COLOR=1
+  case "${COLORTERM:-}:${TERM:-}" in
+    *truecolor*|*24bit*|*direct*) USE_TRUECOLOR=1 ;;
+  esac
+fi
+
+DS_BLUE_500="" DS_BLUE_450="" DS_BLUE_300="" DS_ICE=""
+DS_TEXT="" DS_SUB="" DS_MUTED="" DS_DIM=""
+DS_GREEN="" DS_AMBER="" DS_RED="" BOLD="" NC=""
+
+if [ "$USE_COLOR" = "1" ]; then
+  BOLD=$'\033[1m'
+  NC=$'\033[0m'
+  if [ "$USE_TRUECOLOR" = "1" ]; then
+    # DeepSeek Harness official website tokens (deepseek.com/harness)
+    DS_BLUE_500=$'\033[38;2;57;100;254m'    # #3964fe
+    DS_BLUE_450=$'\033[38;2;86;134;254m'    # #5686fe
+    DS_BLUE_300=$'\033[38;2;122;170;255m'   # #7aaaff
+    DS_ICE=$'\033[38;2;183;200;254m'        # #b7c8fe
+    DS_TEXT=$'\033[38;2;249;250;251m'       # #f9fafb
+    DS_SUB=$'\033[38;2;207;211;214m'        # #cfd3d6
+    DS_MUTED=$'\033[38;2;129;133;140m'      # #81858c
+    DS_DIM=$'\033[38;2;97;102;107m'         # #61666b
+    DS_GREEN=$'\033[38;2;65;201;119m'       # #41c977
+    DS_AMBER=$'\033[38;2;221;134;41m'       # #dd8629
+    DS_RED=$'\033[38;2;250;66;62m'          # #fa423e
+  elif [[ "${TERM:-}" == *256color* ]]; then
+    DS_BLUE_500=$'\033[38;5;63m'
+    DS_BLUE_450=$'\033[38;5;69m'
+    DS_BLUE_300=$'\033[38;5;111m'
+    DS_ICE=$'\033[38;5;153m'
+    DS_TEXT=$'\033[1;37m'
+    DS_SUB=$'\033[38;5;252m'
+    DS_MUTED=$'\033[38;5;244m'
+    DS_DIM=$'\033[38;5;240m'
+    DS_GREEN=$'\033[38;5;78m'
+    DS_AMBER=$'\033[38;5;214m'
+    DS_RED=$'\033[38;5;203m'
+  else
+    DS_BLUE_500=$'\033[0;34m'
+    DS_BLUE_450=$'\033[1;34m'
+    DS_BLUE_300=$'\033[0;36m'
+    DS_ICE=$'\033[1;36m'
+    DS_TEXT=$'\033[1;37m'
+    DS_SUB=$'\033[0;37m'
+    DS_MUTED=$'\033[0;2m'
+    DS_DIM=$'\033[0;2m'
+    DS_GREEN=$'\033[0;32m'
+    DS_AMBER=$'\033[0;33m'
+    DS_RED=$'\033[0;31m'
+  fi
+fi
+
+TERM_COLS="${COLUMNS:-}"
+if [ -z "$TERM_COLS" ] && command -v tput >/dev/null 2>&1; then
+  TERM_COLS="$(tput cols 2>/dev/null || true)"
+fi
+if ! [[ "${TERM_COLS:-}" =~ ^[0-9]+$ ]] || [ "$TERM_COLS" -lt 20 ]; then
+  TERM_COLS=60
+fi
+
+RULE_WIDTH=$(( TERM_COLS - 4 ))
+[ "$RULE_WIDTH" -lt 36 ] && RULE_WIDTH=36
+[ "$RULE_WIDTH" -gt 52 ] && RULE_WIDTH=52
+
+RULE_POOL="────────────────────────────────────────────────────────────"
+
+ui_rule() {
+  printf '  %s%s%s\n' "$DS_DIM" "${RULE_POOL:0:RULE_WIDTH}" "$NC"
+}
+
+ui_header() {
+  local subtitle="${1:-dsh-termux}"
+  printf '\n'
+  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
+    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
+  printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
+  ui_rule
+}
+
+ui_step() {
+  printf '  %s▸%s  %s%-11s%s %s%s%s\n' \
+    "$DS_BLUE_450" "$NC" "$DS_SUB" "$1" "$NC" "$DS_TEXT" "$2" "$NC"
+}
+
+ui_ok() {
+  printf '  %s✓%s  %s%-11s%s %s%s%s\n' \
+    "$DS_GREEN" "$NC" "$DS_SUB" "$1" "$NC" "$DS_TEXT" "$2" "$NC"
+}
+
+ui_info() {
+  printf '  %s·%s  %s%-11s%s %s%s%s\n' \
+    "$DS_BLUE_300" "$NC" "$DS_MUTED" "$1" "$NC" "$DS_SUB" "$2" "$NC"
+}
+
+ui_warn() {
+  printf '  %s!%s  %s%-11s%s %s%s%s\n' \
+    "$DS_AMBER" "$NC" "$DS_AMBER" "$1" "$NC" "$DS_SUB" "$2" "$NC" >&2
+}
+
+ui_err() {
+  printf '  %s✕%s  %s%-11s%s %s%s%s\n' \
+    "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" "$DS_TEXT" "$2" "$NC" >&2
+}
+
+ui_hint() {
+  printf '     %s╰%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$1" "$NC" >&2
+}
+
+# Indent every stdin line under a dim vertical rail (shown as command output).
+ui_rail() {
+  local line
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$line" "$NC"
+  done
+}
+
+# Replace leading $HOME with ~ for friendly output.
+dsh_display_path() {
+  local p="${1:-}" home="${HOME:-}"
+  while [ "${#home}" -gt 1 ] && [[ "$home" == */ ]]; do
+    home="${home%/}"
+  done
+  if [ -n "$home" ] && [ "$p" = "$home" ]; then
+    printf '~'
+  elif [ -n "$home" ] && [[ "$p" == "$home/"* ]]; then
+    printf '%s/%s' "~" "${p#"$home/"}"
+  else
+    printf '%s' "$p"
+  fi
+}
+
+dump_log_on_error() {
+  local logfile="$1" line clean
+  [ -s "$logfile" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    [ -n "$line" ] || continue
+    clean="${line#!! }"
+    case "$line" in
+      *"!!"*|*"npm error"*|*"ERR!"*|*"curl:"*|*"error:"*|*"FAIL"*)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_RED" "$clean" "$NC" >&2 ;;
+      *)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$clean" "$NC" >&2 ;;
+    esac
+  done < "$logfile"
+}
+
+# Completion banner: 4-row pixel-block `dsh` mark + metadata column.
+ui_brand_banner() {
+  local ver="$1" line2="$2" line3="$3"
+  if [ "$TERM_COLS" -ge 50 ]; then
+    printf '  %s   ▄      ▄   %s  %s│%s  %s%sDeepSeek Harness%s  %sv%s%s\n' \
+      "$DS_BLUE_500" "$NC" "$DS_DIM" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$ver" "$NC"
+    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s  %s│%s  %s%s%s\n' \
+      "$DS_BLUE_450" "$NC" "$DS_DIM" "$NC" "$DS_TEXT" "$line2" "$NC"
+    printf '  %s█░░█ ▀▀▀█ █░░█%s  %s│%s  %s%s%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC" "$DS_SUB" "$line3" "$NC"
+    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s  %s│%s  %sAgent = Model + Harness%s\n' \
+      "$DS_ICE" "$NC" "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
+  else
+    printf '  %s   ▄      ▄   %s\n' "$DS_BLUE_500" "$NC"
+    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s\n' "$DS_BLUE_450" "$NC"
+    printf '  %s█░░█ ▀▀▀█ █░░█%s\n' "$DS_BLUE_300" "$NC"
+    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s\n' "$DS_ICE" "$NC"
+    printf '\n'
+    printf '  %s%sDeepSeek Harness%s  %sv%s%s\n' "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$ver" "$NC"
+    printf '  %s%s%s\n' "$DS_TEXT" "$line2" "$NC"
+    printf '  %s%s%s\n' "$DS_SUB" "$line3" "$NC"
+    printf '  %sAgent = Model + Harness%s\n' "$DS_MUTED" "$NC"
+  fi
+}
+# dsh-ui-embed-end
+
+# Indent captured WARNING lines in amber under the same rail.
+dump_warn_text() {
+  local text="$1" line trimmed
+  [ -n "$text" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    [ -n "$trimmed" ] || continue
+    case "$trimmed" in
+      WARNING:*)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_AMBER" "${trimmed#WARNING: }" "$NC" >&2 ;;
+      *)
+        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$trimmed" "$NC" >&2 ;;
+    esac
+  done <<< "$text"
+}
+
+# Lightweight section header for sub-stages invoked by setup.sh / staging.sh.
+# Standalone runs get the full ui_header banner; orchestrated runs (DSH_SUBSTAGE=1)
+# get a compact section divider instead of repeating the full brand header.
+ui_stage_header() {
+  local title="$1"
+  if [ "${DSH_SUBSTAGE:-0}" = "1" ]; then
+    printf '\n  %s▸%s %s%s%s%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$title" "$NC"
+  else
+    ui_header "$title"
+  fi
+}
+
 # --- Prompt helpers -------------------------------------------------------
 
 # Ask a yes/no question. Default is YES. Returns 0 (yes) or 1 (no).
@@ -10,38 +224,24 @@ ask_yes_no() {
   local prompt="$1"
   local default="${2:-yes}"   # yes | no
   if [ "${DSH_ASSUME_YES:-0}" = "1" ]; then
-    if [ "${DSH_UI_STYLE:-0}" = "1" ]; then
-      printf '  %s·%s  %s%-11s%s %s%s%s\n' \
-        "${DS_BLUE_300:-}" "${NC:-}" "${DS_MUTED:-}" "Auto-yes" "${NC:-}" \
-        "${DS_MUTED:-}" "$prompt" "${NC:-}"
-    else
-      echo "   [auto-yes] ${prompt}"
-    fi
+    printf '  %s·%s  %s%-11s%s %s%s%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_MUTED" "Auto-yes" "$NC" \
+      "$DS_MUTED" "$prompt" "$NC"
     [ "$default" = "yes" ]
     return $?
   fi
   local ans hint="Y/n"
   [ "$default" = "yes" ] || hint="y/N"
   while :; do
-    if [ "${DSH_UI_STYLE:-0}" = "1" ]; then
-      printf '  %s?%s  %s%s%s %s[%s]:%s ' \
-        "${DS_BLUE_450:-}" "${NC:-}" "${DS_TEXT:-}" "$prompt" "${NC:-}" \
-        "${DS_MUTED:-}" "$hint" "${NC:-}"
-    else
-      printf '%s [%s]: ' "$prompt" "$hint"
-    fi
+    printf '  %s?%s  %s%s%s %s[%s]:%s ' \
+      "$DS_BLUE_450" "$NC" "$DS_TEXT" "$prompt" "$NC" \
+      "$DS_MUTED" "$hint" "$NC"
     read -r ans
     case "${ans,,}" in
       "" ) [ "$default" = "yes" ]; return $? ;;
       y|yes ) return 0 ;;
       n|no ) return 1 ;;
-      * )
-        if [ "${DSH_UI_STYLE:-0}" = "1" ]; then
-          printf '     %s!%s  %sPlease answer y or n.%s\n' \
-            "${DS_AMBER:-}" "${NC:-}" "${DS_AMBER:-}" "${NC:-}" >&2
-        else
-          echo "   Please answer y or n."
-        fi ;;
+      * ) ui_warn "Input" "Please answer y or n." ;;
     esac
   done
 }
@@ -53,12 +253,16 @@ ask_input() {
   local var="$1" prompt="$2" default="$3" validator="$4"
   if [ "${DSH_ASSUME_YES:-0}" = "1" ]; then
     printf -v "$var" '%s' "$default"
-    echo "   [auto] ${prompt} -> ${default}"
+    printf '  %s·%s  %s%-11s%s %s%s -> %s%s%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_MUTED" "Auto-yes" "$NC" \
+      "$DS_MUTED" "$prompt" "$DS_TEXT" "$default" "$NC"
     return 0
   fi
-  local val
+  local val err=""
   while :; do
-    printf '%s [%s]: ' "$prompt" "$default"
+    printf '  %s?%s  %s%s%s %s[%s]:%s ' \
+      "$DS_BLUE_450" "$NC" "$DS_TEXT" "$prompt" "$NC" \
+      "$DS_MUTED" "$default" "$NC"
     read -r val
     val="${val:-$default}"
     # 空默认 + 空输入 = 用户接受「无值」语义: 直接放行, 由调用方归一 (如
@@ -70,11 +274,17 @@ ask_input() {
       printf -v "$var" '%s' "$val"
       return 0
     fi
-    if [ -z "$validator" ] || "$validator" "$val"; then
+    if [ -z "$validator" ]; then
       printf -v "$var" '%s' "$val"
       return 0
     fi
-    echo "   Invalid input, please try again."
+    if err="$("$validator" "$val" 2>&1)"; then
+      printf -v "$var" '%s' "$val"
+      return 0
+    fi
+    ui_warn "Input" "Invalid input, please try again."
+    err="${err#"${err%%[![:space:]]*}"}"
+    [ -n "$err" ] && ui_hint "$err"
   done
 }
 
@@ -638,21 +848,6 @@ dsh_warn_removed_agent_loop_agents() {
 # paths emit the exact same runtime-conditional PATH guard (never an
 # install-time PATH check that skips writing or an unconditional export that
 # duplicates PATH entries on re-source).
-
-# dsh_display_path <path> -> replace leading $HOME with ~ for friendly output.
-dsh_display_path() {
-  local p="${1:-}" home="${HOME:-}"
-  while [ "${#home}" -gt 1 ] && [[ "$home" == */ ]]; do
-    home="${home%/}"
-  done
-  if [ -n "$home" ] && [ "$p" = "$home" ]; then
-    printf '~'
-  elif [ -n "$home" ] && [[ "$p" == "$home/"* ]]; then
-    printf '%s/%s' "~" "${p#"$home/"}"
-  else
-    printf '%s' "$p"
-  fi
-}
 
 # dsh_format_path_expr <bin_dir> -> portable path expression for RC snippets.
 # Paths under $HOME render as $HOME/... so RC files stay clean and portable;

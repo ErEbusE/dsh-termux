@@ -7,7 +7,7 @@
 ```text
 dsh-termux/
 ├─ assets/          README 矢量 Logo、终端演示 SVG 及生成脚本（generate.py）
-├─ lib/             共享 Shell 库（common.sh、patches.sh）
+├─ lib/             共享 Shell 库（common.sh：CLI 视觉样式与公共助手；patches.sh：补丁注册与执行）
 ├─ scripts/         Termux 安装、更新与 staging 脚本（setup.sh、update.sh、staging.sh 等）
 ├─ packaging/       Release 安装器与打包脚本（install.sh、build-runtime.sh、package-runtime.sh 等）
 ├─ patches/         作用于 @deepseek-ai/* 编译产物的 Android 补丁
@@ -43,6 +43,8 @@ bash tests/run.sh matrix                      # 拉取 npm latest/next/alpha 子
 bash tests/run.sh docs                        # 校验所有 Markdown 相对链接与锚点
 bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探针（拒绝指向主运行时）
 ```
+
+> CLI 视觉样式统一维护在 [lib/common.sh](lib/common.sh) 的 `dsh-ui-embed` 区块；[packaging/install.sh](packaging/install.sh) 因需独立执行而内嵌同一区块，`tests/static.sh` 会校验两者字节一致。`scripts/` 下开发脚本统一通过共享 `ui_*` 组件输出。
 
 > 任何落到真机行为的改动（安装、更新、补丁、浏览器跳转），均需在真机 Termux 上通过 `dsh-staging` 实测确认后再合入发版。
 

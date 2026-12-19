@@ -23,20 +23,37 @@ NODE_BIN="$RUNTIME_DIR/node/bin/node"
 APP_DIR="${DSH_APP_DIR:-$RUNTIME_DIR/app}"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
 
-echo "==> [wire-launcher] Wiring dsh launcher & shell PATH"
+ui_stage_header "Launcher"
 
 if [ ! -x "$NODE_BIN" ]; then
-  echo "!! glibc Node not found. Run: bash scripts/install-node.sh" >&2
+  ui_err "Runtime" "glibc Node not found at $(dsh_display_path "$NODE_BIN")."
+  ui_hint "Run: bash scripts/install-node.sh"
   exit 1
 fi
 if [ ! -d "$APP_DIR/node_modules/@deepseek-ai" ]; then
-  echo "!! dsh not installed. Run: bash scripts/install-dsh.sh" >&2
+  ui_err "Runtime" "dsh not installed in $(dsh_display_path "$APP_DIR")."
+  ui_hint "Run: bash scripts/install-dsh.sh"
   exit 1
 fi
 
+LOG_ROOT="${TMPDIR:-$HOME/.cache/dsh-termux}"
+mkdir -p "$LOG_ROOT"
+LOG_DIR="$(mktemp -d "$LOG_ROOT/dsh-wire-launcher.XXXXXXXX")"
+trap 'rm -rf "$LOG_DIR"' EXIT
+
 # --- Configure Node & bundled glibc ELFs for direct exec -------------------
-configure_glibc_node "$NODE_BIN"
-configure_glibc_app_binaries "$APP_DIR"
+ui_step "Runtime" "Configuring glibc direct-exec"
+if ! configure_glibc_node "$NODE_BIN" >"$LOG_DIR/node.log" 2>&1; then
+  ui_err "Runtime" "Failed to configure glibc Node."
+  dump_log_on_error "$LOG_DIR/node.log"
+  exit 1
+fi
+if ! configure_glibc_app_binaries "$APP_DIR" >"$LOG_DIR/elf.log" 2>&1; then
+  ui_err "Runtime" "Failed to configure bundled glibc ELFs."
+  dump_log_on_error "$LOG_DIR/elf.log"
+  exit 1
+fi
+ui_ok "Runtime" "glibc ELFs & Node configured"
 
 # --- Generate the wrapper --------------------------------------------------
 DSH_BIN="$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
@@ -48,39 +65,37 @@ UPDATER="$RUNTIME_DIR/scripts/update.sh"
 [ -f "$UPDATER" ] || UPDATER="$BASE_DIR/scripts/update.sh"
 
 write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$UPDATER"
-echo "    Wrapper written: $WRAPPER"
-echo "    Opener written : $RUNTIME_DIR/bin/dsh-open  (\$BROWSER for the web handoff)"
+ui_ok "Launcher" "$(dsh_display_path "$WRAPPER")"
+ui_info "Opener" "$(dsh_display_path "$RUNTIME_DIR/bin/dsh-open") (\$BROWSER handoff)"
 
 # --- Symlink into bin dir ---------------------------------------------------
 mkdir -p "$BIN_DIR"
 LINK="$BIN_DIR/dsh"
 ln -sf "$WRAPPER" "$LINK"
-echo "    Symlinked: $LINK -> $WRAPPER"
+ui_ok "Symlink" "$(dsh_display_path "$LINK") -> $(dsh_display_path "$WRAPPER")"
 
 # --- Add conditional PATH guard to detected shell RC -----------------------
 IFS=$'\t' read -r SHELL_KIND RC_FILE < <(dsh_detect_shell_rc)
 RC_DISPLAY="$(dsh_display_path "$RC_FILE")"
 TAG="# dsh-termux"
 if [ -f "$RC_FILE" ] && grep -qF "$TAG" "$RC_FILE" 2>/dev/null; then
-  echo "    $RC_DISPLAY already tagged with $TAG; leaving it unchanged."
+  ui_ok "Shell PATH" "already configured in $RC_DISPLAY ($TAG)"
 else
-  if ask_yes_no "Add '$BIN_DIR' to PATH in $RC_DISPLAY (tagged $TAG)?"; then
+  if ask_yes_no "Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged $TAG)?"; then
     if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
-      echo "    Appended to $RC_DISPLAY:"
-      while IFS= read -r snippet_line; do
-        echo "      $snippet_line"
-      done < <(dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG")
+      ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
+      dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail
     else
-      echo "    WARNING: could not write $RC_DISPLAY; add manually:" >&2
-      while IFS= read -r snippet_line; do
-        echo "      $snippet_line" >&2
-      done < <(dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG")
+      ui_warn "Shell PATH" "could not write $RC_DISPLAY; add manually:"
+      dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail >&2
     fi
   else
-    echo "    Skipped PATH setup (you can run the wrapper as '$WRAPPER')."
+    ui_info "Shell PATH" "skipped (run $(dsh_display_path "$WRAPPER") directly)"
   fi
 fi
 
-echo "    NOTE: start a new shell (or 'exec \$SHELL') so 'dsh' resolves."
-echo "    You can now run:  dsh --version   /   dsh web --port 3080"
-echo "==> [wire-launcher] Done."
+if [ "${DSH_SUBSTAGE:-0}" != "1" ]; then
+  ui_info "Next" "start a new shell (or 'exec \$SHELL') so 'dsh' resolves."
+  ui_info "Try" "dsh --version · dsh web --port ${DSH_WEB_PORT:-3080}"
+fi
+ui_ok "Launcher" "ready"

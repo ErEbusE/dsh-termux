@@ -104,10 +104,17 @@ sync_creds() {
     case "$1" in
       --force) force=1 ;;
       -h|--help) usage; exit 0 ;;
-      *) echo "staging.sh sync-creds: unknown option: $1" >&2; exit 2 ;;
+      *)
+        ui_err "Usage" "staging.sh sync-creds: unknown option: $1"
+        ui_hint "Run 'bash scripts/staging.sh -h' for usage."
+        exit 2 ;;
     esac
     shift
   done
+
+  if [ "${DSH_SUBSTAGE:-0}" != "1" ]; then
+    ui_header "Staging · Credentials"
+  fi
 
   mkdir -p "$STAGING_HOME"
   chmod 700 "$STAGING_HOME"
@@ -121,7 +128,7 @@ sync_creds() {
       continue
     fi
     if [ -e "$dst" ] && [ "$force" != 1 ]; then
-      echo "    keep existing: $dst (pass --force to overwrite)"
+      ui_info "Credentials" "keep existing: $(dsh_display_path "$dst") (pass --force to overwrite)"
       skipped=$((skipped + 1))
       continue
     fi
@@ -129,10 +136,10 @@ sync_creds() {
     rm -f "$dst"
     cp "$src" "$dst"
     chmod 600 "$dst"
-    echo "    copied (0600): $name -> $dst"
+    ui_ok "Credentials" "copied (0600): $name -> $(dsh_display_path "$dst")"
     copied=$((copied + 1))
   done
-  echo "==> [staging] Credentials sync complete (copied=$copied, kept=$skipped, absent-in-prod=$missing)"
+  ui_ok "Credentials" "sync complete (copied=$copied, kept=$skipped, absent-in-prod=$missing)"
 }
 
 cmd_install() {
@@ -140,13 +147,22 @@ cmd_install() {
   while [ $# -gt 0 ]; do
     case "$1" in
       -y|--yes) assume_yes=1 ;;
-      -v|--version) [ $# -ge 2 ] || { echo "staging.sh: -v requires a version" >&2; exit 2; }; spec="$2"; shift ;;
-      -t|--tag)     [ $# -ge 2 ] || { echo "staging.sh: -t requires a dist-tag" >&2; exit 2; }; tag="$2"; shift ;;
+      -v|--version)
+        [ $# -ge 2 ] || { ui_err "Usage" "staging.sh: -v requires a version"; exit 2; }
+        spec="$2"; shift ;;
+      -t|--tag)
+        [ $# -ge 2 ] || { ui_err "Usage" "staging.sh: -t requires a dist-tag"; exit 2; }
+        tag="$2"; shift ;;
       -h|--help) usage; exit 0 ;;
-      *) echo "staging.sh install: unknown option: $1" >&2; exit 2 ;;
+      *)
+        ui_err "Usage" "staging.sh install: unknown option: $1"
+        ui_hint "Run 'bash scripts/staging.sh -h' for usage."
+        exit 2 ;;
     esac
     shift
   done
+
+  ui_header "Staging · Install"
 
   local dsh_spec="@deepseek-ai/dsh@latest"
   if [ -n "$spec" ]; then
@@ -160,72 +176,73 @@ cmd_install() {
   local dsh_bin="$app_dir/node_modules/@deepseek-ai/dsh/lib/bin.js"
   local wrapper="$STAGING_DIR/bin/$CMD_NAME"
 
-  echo "==> [staging] Building isolated environment"
-  echo "    runtime  : $STAGING_DIR"
-  echo "    DSH_HOME : $STAGING_HOME"
-  echo "    command  : $BIN_DIR/$CMD_NAME"
-  echo "    target   : $dsh_spec"
+  ui_step "Build" "Building isolated staging environment"
+  ui_info "Runtime" "$(dsh_display_path "$STAGING_DIR")"
+  ui_info "DSH_HOME" "$(dsh_display_path "$STAGING_HOME")"
+  ui_info "Command" "$(dsh_display_path "$BIN_DIR/$CMD_NAME")"
+  ui_info "Target" "$dsh_spec"
 
   export DSH_RUNTIME_DIR="$STAGING_DIR"
   export DSH_APP_DIR="$app_dir"
   export DSH_VERSION="$dsh_spec"
   export DSH_ASSUME_YES="$assume_yes"
 
-  bash "$BASE_DIR/scripts/install-node.sh"
-  bash "$BASE_DIR/scripts/install-dsh.sh"
-  bash "$BASE_DIR/scripts/apply-patches.sh"
+  DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/install-node.sh"
+  DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/install-dsh.sh"
+  DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/apply-patches.sh"
 
-  echo "==> [staging] Bundling libs + updater + patches into $STAGING_DIR"
+  ui_step "Bundle" "Bundling libs + updater + patches into $(dsh_display_path "$STAGING_DIR")"
   dsh_install_machinery "$BASE_DIR" "$STAGING_DIR"
 
   write_staging_wrapper "$wrapper" "$node_bin" "$dsh_bin" "$STAGING_HOME" "$STAGING_DIR/scripts/update.sh"
   mkdir -p "$BIN_DIR"
   ln -sf "$wrapper" "$BIN_DIR/$CMD_NAME"
-  echo "    Wrapper  : $wrapper"
-  echo "    Opener   : $STAGING_DIR/bin/dsh-open"
-  echo "    Symlink  : $BIN_DIR/$CMD_NAME -> $wrapper"
+  ui_ok "Wrapper" "$(dsh_display_path "$wrapper")"
+  ui_info "Opener" "$(dsh_display_path "$STAGING_DIR/bin/dsh-open")"
+  ui_ok "Symlink" "$(dsh_display_path "$BIN_DIR/$CMD_NAME") -> $(dsh_display_path "$wrapper")"
 
-  echo "==> [staging] Seeding credentials into $STAGING_HOME (one-way, 0600, no overwrite)"
-  sync_creds
+  ui_step "Credentials" "Seeding into $(dsh_display_path "$STAGING_HOME") (one-way, 0600, no overwrite)"
+  DSH_SUBSTAGE=1 sync_creds
 
-  local installed_ver node_ver
+  local installed_ver node_ver project_ver
   node_ver="$(run_glibc_node "$node_bin" --version 2>/dev/null | tr -d '\r' || echo unknown)"
   installed_ver="$("$wrapper" --version 2>/dev/null | tr -d '\r' || echo unknown)"
-  echo
-  echo "==> [staging] Ready."
-  echo "    Node.js  : $node_ver"
-  echo "    dsh      : $installed_ver"
-  echo "    DSH_HOME : $STAGING_HOME"
-  echo "    Try      : $CMD_NAME --version"
-  echo "    Web UI   : $CMD_NAME web --port 3180"
+  project_ver="$(tr -d '[:space:]' < "$STAGING_DIR/VERSION" 2>/dev/null || echo unknown)"
+  printf '\n'
+  ui_rule
+  printf '\n'
+  ui_brand_banner "$project_ver" "dsh ${installed_ver}" "Node ${node_ver} · DSH_HOME $(dsh_display_path "$STAGING_HOME")"
+  printf '\n'
+  ui_info "Try" "${CMD_NAME} --version"
+  ui_info "Web UI" "${CMD_NAME} web --port 3180"
 }
 
 cmd_status() {
+  ui_header "Staging · Status"
   local node_bin="$STAGING_DIR/node/bin/node"
   local wrapper="$STAGING_DIR/bin/$CMD_NAME"
   local link="$BIN_DIR/$CMD_NAME"
 
-  echo "==> dsh-staging status"
-  echo "    runtime  : $STAGING_DIR ($([ -d "$STAGING_DIR" ] && echo present || echo absent))"
+  ui_info "Runtime" "$(dsh_display_path "$STAGING_DIR") ($([ -d "$STAGING_DIR" ] && echo present || echo absent))"
   if [ -x "$node_bin" ]; then
-    echo "    node     : $(run_glibc_node "$node_bin" --version 2>/dev/null | tr -d '\r' || echo broken)"
+    ui_info "Node.js" "$(run_glibc_node "$node_bin" --version 2>/dev/null | tr -d '\r' || echo broken)"
   else
-    echo "    node     : absent"
+    ui_info "Node.js" "absent"
   fi
   if [ -x "$wrapper" ]; then
-    echo "    dsh      : $("$wrapper" --version 2>/dev/null | tr -d '\r' || echo broken)"
+    ui_info "dsh" "$("$wrapper" --version 2>/dev/null | tr -d '\r' || echo broken)"
   else
-    echo "    dsh      : absent"
+    ui_info "dsh" "absent"
   fi
   if [ -L "$link" ]; then
-    echo "    symlink  : $link -> $(readlink "$link")"
+    ui_info "Symlink" "$(dsh_display_path "$link") -> $(dsh_display_path "$(readlink "$link")")"
   else
-    echo "    symlink  : absent ($link)"
+    ui_info "Symlink" "absent ($(dsh_display_path "$link"))"
   fi
-  echo "    DSH_HOME : $STAGING_HOME ($([ -d "$STAGING_HOME" ] && echo present || echo absent))"
-  for name in .credentials.yaml .env settings.yaml; do
-    echo "      $name : $([ -f "$STAGING_HOME/$name" ] && echo present || echo absent)"
-  done
+  ui_info "DSH_HOME" "$(dsh_display_path "$STAGING_HOME") ($([ -d "$STAGING_HOME" ] && echo present || echo absent))"
+  ui_info "Credentials" "$([ -f "$STAGING_HOME/.credentials.yaml" ] && echo present || echo absent)"
+  ui_info "Env file" "$([ -f "$STAGING_HOME/.env" ] && echo present || echo absent)"
+  ui_info "Settings" "$([ -f "$STAGING_HOME/settings.yaml" ] && echo present || echo absent)"
 }
 
 cmd_clean() {
@@ -234,28 +251,33 @@ cmd_clean() {
     case "$1" in
       --all) clean_all=1 ;;
       -h|--help) usage; exit 0 ;;
-      *) echo "staging.sh clean: unknown option: $1" >&2; exit 2 ;;
+      *)
+        ui_err "Usage" "staging.sh clean: unknown option: $1"
+        ui_hint "Run 'bash scripts/staging.sh -h' for usage."
+        exit 2 ;;
     esac
     shift
   done
 
+  ui_header "Staging · Clean"
+
   if [ -L "$BIN_DIR/$CMD_NAME" ] || [ -f "$BIN_DIR/$CMD_NAME" ]; then
     rm -f "$BIN_DIR/$CMD_NAME"
-    echo "    removed symlink: $BIN_DIR/$CMD_NAME"
+    ui_ok "Removed" "symlink: $(dsh_display_path "$BIN_DIR/$CMD_NAME")"
   fi
   if [ -d "$STAGING_DIR" ]; then
     rm -rf "$STAGING_DIR"
-    echo "    removed runtime: $STAGING_DIR"
+    ui_ok "Removed" "runtime: $(dsh_display_path "$STAGING_DIR")"
   fi
   if [ "$clean_all" = 1 ]; then
     if [ -d "$STAGING_HOME" ]; then
       rm -rf "$STAGING_HOME"
-      echo "    removed data   : $STAGING_HOME"
+      ui_ok "Removed" "data: $(dsh_display_path "$STAGING_HOME")"
     fi
   else
-    echo "    kept data dir  : $STAGING_HOME (pass --all to delete it too)"
+    ui_info "Kept" "data: $(dsh_display_path "$STAGING_HOME") (pass --all to delete it too)"
   fi
-  echo "==> [staging] Clean complete."
+  ui_ok "Staging" "clean complete"
 }
 
 cmd="${1:-help}"
@@ -267,5 +289,8 @@ case "$cmd" in
   status)     cmd_status "$@" ;;
   clean)      cmd_clean "$@" ;;
   -h|--help|help) usage ;;
-  *) echo "staging.sh: unknown command: $cmd" >&2; usage; exit 2 ;;
+  *)
+    ui_err "Staging" "unknown command: $cmd"
+    ui_hint "Run 'bash scripts/staging.sh -h' for usage."
+    exit 2 ;;
 esac

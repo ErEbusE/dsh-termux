@@ -104,6 +104,97 @@ assert_node_guard_rejects "setup.sh --interaction -y" bash "$REPO/scripts/setup.
 assert_node_guard_rejects "build-runtime.sh" bash "$REPO/packaging/build-runtime.sh"
 echo "OK: install/setup/build entrypoints reject vulnerable DSH_NODE_VERSION=26.15.0"
 
+# --- 3c. Unified dev-script CLI look (non-TTY smoke) -------------------------
+ui_rc=0
+ui_script_out="$(DSH_NODE_VERSION=26.15.0 bash "$REPO/scripts/setup.sh" -y 2>&1)" || ui_rc=$?
+[ "$ui_rc" -ne 0 ] || fail "setup.sh -y unexpectedly accepted vulnerable Node"
+grep -qF 'DeepSeek Harness' <<< "$ui_script_out" || fail "setup.sh missing shared UI header: $ui_script_out"
+grep -qF '✕' <<< "$ui_script_out" || fail "setup.sh missing shared ✕ error marker: $ui_script_out"
+ui_rc=0
+ui_script_out="$(bash "$REPO/scripts/setup.sh" --unknown-option 2>&1)" || ui_rc=$?
+[ "$ui_rc" = "2" ] || fail "setup.sh --unknown-option expected rc=2, got $ui_rc"
+grep -qF '✕' <<< "$ui_script_out" || fail "setup.sh unknown-option missing shared ✕ error marker: $ui_script_out"
+
+# ui_rail must preserve a final line lacking a trailing newline.
+rail_out="$(printf 'first\nlast_no_nl' | ui_rail)"
+grep -qF 'first' <<< "$rail_out" || fail "ui_rail dropped first line: $rail_out"
+grep -qF 'last_no_nl' <<< "$rail_out" || fail "ui_rail dropped final line without newline: $rail_out"
+
+# dsh_summarize_patch_log counts applied / skipped / markers from patch output.
+sum_log="$TMP/patch-summary.log"
+cat > "$sum_log" <<'SUMLOG'
+==> a.patch -> a/lib/index.js
+    OK (patch matches the installed version)
+==> b.patch -> b/lib/index.js
+    -- skipped: no 'foo' in this dsh version (not applicable)
+==> c.patch -> c/lib/index.js
+    OK (patch matches the installed version)
+==> Verifying patch markers
+    OK marker present: a/lib/index.js
+    OK marker present: c/lib/index.js
+SUMLOG
+sum_out="$(dsh_summarize_patch_log "$sum_log")"
+[ "$sum_out" = "applied 2, skipped 1 (2 markers verified)" ] \
+  || fail "unexpected dsh_summarize_patch_log output: '$sum_out'"
+
+# staging.sh <subcmd> -h must not leak ui_header to stdout.
+for sc in install clean sync-creds; do
+  sc_stdout="$TMP/st-${sc}.out"
+  sc_stderr="$TMP/st-${sc}.err"
+  bash "$REPO/scripts/staging.sh" "$sc" -h >"$sc_stdout" 2>"$sc_stderr" \
+    || fail "staging.sh $sc -h failed"
+  [ ! -s "$sc_stdout" ] || fail "staging.sh $sc -h leaked stdout: $(cat "$sc_stdout")"
+  grep -qF 'Usage:' "$sc_stderr" || fail "staging.sh $sc -h missing Usage on stderr"
+done
+
+# DSH_SUBSTAGE=1 switches child scripts from full ui_header to compact ▸ header.
+for scr in install-dsh.sh apply-patches.sh; do
+  empty_rt="$TMP/empty-rt-${scr%.sh}"
+  mkdir -p "$empty_rt"
+  ui_rc=0
+  ui_script_out="$(DSH_RUNTIME_DIR="$empty_rt" bash "$REPO/scripts/$scr" 2>&1)" || ui_rc=$?
+  [ "$ui_rc" -ne 0 ] || fail "$scr unexpectedly succeeded with empty runtime"
+  grep -qF 'DeepSeek Harness' <<< "$ui_script_out" || fail "$scr standalone missing ui_header: $ui_script_out"
+  grep -qF '✕' <<< "$ui_script_out" || fail "$scr standalone missing ✕ marker: $ui_script_out"
+
+  ui_rc=0
+  ui_script_out="$(DSH_SUBSTAGE=1 DSH_RUNTIME_DIR="$empty_rt" bash "$REPO/scripts/$scr" 2>&1)" || ui_rc=$?
+  [ "$ui_rc" -ne 0 ] || fail "$scr (substage) unexpectedly succeeded with empty runtime"
+  grep -qF '▸' <<< "$ui_script_out" || fail "$scr (substage) missing compact ▸ header: $ui_script_out"
+  if grep -qF 'DeepSeek Harness' <<< "$ui_script_out"; then
+    fail "$scr (substage) leaked full ui_header: $ui_script_out"
+  fi
+done
+
+# Pipe safety: stdout redirected to a pipe while stderr is a TrueColor PTY must
+# NOT receive ANSI escape sequences.
+python3 - "$REPO/scripts/staging.sh" "$TMP" <<'PY' || fail "stdout pipe ANSI leak check failed"
+import os, pty, subprocess, sys
+
+staging, tmpdir = sys.argv[1:]
+m, s = pty.openpty()
+env = os.environ.copy()
+env.update({
+    "TERM": "xterm-256color", "COLORTERM": "truecolor", "COLUMNS": "80",
+    "DSH_STAGING_DIR": os.path.join(tmpdir, "no-such-st-rt"),
+    "DSH_STAGING_HOME": os.path.join(tmpdir, "no-such-st-home"),
+    "DSH_BIN_DIR": os.path.join(tmpdir, "no-such-st-bin"),
+})
+env.pop("NO_COLOR", None)
+p = subprocess.Popen(
+    ["bash", staging, "status"],
+    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=s, env=env,
+)
+os.close(s)
+out, _ = p.communicate()
+os.close(m)
+assert p.returncode == 0, f"staging.sh status rc={p.returncode}"
+text = out.decode("utf-8", errors="replace")
+assert "\x1b[" not in text, f"ANSI escape leaked to piped stdout: {text!r}"
+assert "Staging · Status" in text, f"missing status header: {text!r}"
+PY
+echo "OK: dev scripts render the shared DeepSeek Harness UI (pipe-safe, substage-aware)"
+
 # --- 4. SemVer comparator, support floor, spec & dist-tag helpers -----------
 assert_cmp() {
   local a="$1" b="$2" want="$3" rc=0
@@ -406,7 +497,39 @@ tag_count="$(grep -cF '# dsh-termux' "$M_HOME/.bashrc")"
 PATH="$M_TOOLS:$PATH" HOME="$M_HOME2" TMPDIR="$TMP" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
   bash "$REPO/packaging/install.sh" -p "$M_TAR" --prefix "$TMP/mock-prefix2" --bin "$M_HOME2/.local/bin" --no-modify-path < /dev/null >/dev/null
 [ ! -e "$M_HOME2/.bashrc" ] || fail "--no-modify-path unexpectedly created .bashrc"
-echo "OK: packaging/install.sh offline mock E2E (pipe mode, conditional PATH, idempotent, --no-modify-path)"
+
+# Pre-refactor backward compatibility: legacy tarball without ui_* / dsh_display_path / dsh_ensure_path_in_rc
+M_STAGE_LEGACY="$TMP/mock-stage-legacy"
+M_HOME_LEGACY="$TMP/mock-home-legacy"
+M_PREFIX_LEGACY="$TMP/mock-prefix-legacy"
+mkdir -p "$M_HOME_LEGACY"
+cp -R "$M_STAGE" "$M_STAGE_LEGACY"
+cat > "$M_STAGE_LEGACY/lib/common.sh" <<'LEGACYCOMMON'
+# Minimal pre-refactor common.sh (no ui_*, no dsh_display_path, no dsh_ensure_path_in_rc)
+ask_yes_no() { return 0; }
+run_glibc_node() { local nb="$1"; shift; "$nb" "$@"; }
+configure_glibc_node() { return 0; }
+configure_glibc_app_binaries() { return 0; }
+write_dsh_wrapper() {
+  local wrapper="$1" node_bin="$2" dsh_bin="$3"
+  mkdir -p "$(dirname "$wrapper")"
+  cat > "$wrapper" <<EOF
+#!/bin/sh
+exec "$node_bin" --expose-internals "$dsh_bin" "\$@"
+EOF
+  chmod +x "$wrapper"
+}
+LEGACYCOMMON
+M_TAR_LEGACY="$TMP/mock-runtime-legacy.tar.gz"
+tar -czf "$M_TAR_LEGACY" -C "$M_STAGE_LEGACY" lib node app scripts VERSION
+legacy_out="$(PATH="$M_TOOLS:$PATH" HOME="$M_HOME_LEGACY" TMPDIR="$TMP" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
+  bash "$REPO/packaging/install.sh" -p "$M_TAR_LEGACY" --prefix "$M_PREFIX_LEGACY" --bin "$M_HOME_LEGACY/.local/bin" < /dev/null 2>&1)" \
+  || fail "legacy tarball install failed: $legacy_out"
+[ -x "$M_PREFIX_LEGACY/bin/dsh" ] || fail "legacy tarball install did not create wrapper"
+[ -L "$M_HOME_LEGACY/.local/bin/dsh" ] || fail "legacy tarball install did not create symlink"
+grep -qF '# dsh-termux' "$M_HOME_LEGACY/.bashrc" || fail "legacy tarball install missing # dsh-termux fallback"
+grep -qF 'DeepSeek Harness' <<< "$legacy_out" || fail "legacy tarball install missing completion banner: $legacy_out"
+echo "OK: packaging/install.sh offline mock E2E (pipe mode, conditional PATH, idempotent, --no-modify-path, legacy common.sh fallback)"
 
 # --- 10b. scripts/wire-launcher.sh exits 0 under DSH_ASSUME_YES=1 -----------
 WL_RT="$TMP/wl-rt"

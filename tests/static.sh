@@ -109,6 +109,55 @@ if grep -qF -- '--set-rpath' <<< "$non_comment_common"; then
 fi
 echo "OK: packaging/install.sh delegates to lib/common.sh; --set-rpath trap guarded"
 
+# 4b. Shared CLI UI single-source contract
+# The UI core block in lib/common.sh is embedded verbatim in packaging/install.sh
+# (which must run standalone before any tarball exists). Fail on any drift.
+for f in lib/common.sh packaging/install.sh; do
+  n="$(grep -c '^# dsh-ui-embed-begin$' "$f" || true)"
+  [ "$n" = 1 ] || { echo "FAIL: expected exactly one dsh-ui-embed-begin marker in $f, found $n" >&2; exit 1; }
+  n="$(grep -c '^# dsh-ui-embed-end$' "$f" || true)"
+  [ "$n" = 1 ] || { echo "FAIL: expected exactly one dsh-ui-embed-end marker in $f, found $n" >&2; exit 1; }
+done
+ui_common="$(sed -n '/^# dsh-ui-embed-begin$/,/^# dsh-ui-embed-end$/{//!p;}' lib/common.sh)"
+ui_install="$(sed -n '/^# dsh-ui-embed-begin$/,/^# dsh-ui-embed-end$/{//!p;}' packaging/install.sh)"
+[ -n "$ui_common" ] || { echo "FAIL: empty dsh-ui-embed block in lib/common.sh" >&2; exit 1; }
+if [ "$ui_common" != "$ui_install" ]; then
+  echo "FAIL: embedded UI block in packaging/install.sh drifted from lib/common.sh" >&2
+  diff <(printf '%s\n' "$ui_common") <(printf '%s\n' "$ui_install") >&2 || true
+  exit 1
+fi
+for fn in ui_rule ui_header ui_step ui_ok ui_info ui_warn ui_err ui_hint ui_rail dsh_display_path dump_log_on_error ui_brand_banner; do
+  [ "$(grep -c "^${fn}() {" lib/common.sh)" = 1 ] \
+    || { echo "FAIL: $fn must be defined exactly once in lib/common.sh" >&2; exit 1; }
+done
+# install.sh keeps the synced embed block; anything outside it is a violation.
+install_outside_embed="$(sed '/^# dsh-ui-embed-begin$/,/^# dsh-ui-embed-end$/d' packaging/install.sh)"
+if grep -q "DS_BLUE_500=\$'" <<< "$install_outside_embed"; then
+  echo "FAIL: packaging/install.sh re-declares the shared UI palette outside the synced embed block" >&2
+  exit 1
+fi
+if grep -Eq '^(ui_(rule|header|step|ok|info|warn|err|hint|rail|brand_banner)|dsh_display_path|dump_log_on_error)\(\)' <<< "$install_outside_embed"; then
+  echo "FAIL: packaging/install.sh re-defines shared ui_* helpers outside the synced embed block" >&2
+  exit 1
+fi
+for f in scripts/*.sh; do
+  if grep -q "DS_BLUE_500=\$'" "$f"; then
+    echo "FAIL: $f re-declares the shared UI palette (should live only in lib/common.sh)" >&2
+    exit 1
+  fi
+  if grep -Eq '^(ui_(rule|header|step|ok|info|warn|err|hint|rail|brand_banner)|dsh_display_path|dump_log_on_error)\(\)' "$f"; then
+    echo "FAIL: $f re-defines shared ui_* helpers (should live only in lib/common.sh)" >&2
+    exit 1
+  fi
+done
+for f in scripts/setup.sh scripts/install-node.sh scripts/install-dsh.sh scripts/apply-patches.sh scripts/wire-launcher.sh scripts/staging.sh; do
+  if grep -Eq 'echo[[:space:]]+"(==>|!!)' "$f"; then
+    echo "FAIL: $f still emits legacy ==> / !! output (use the shared ui_* helpers)" >&2
+    exit 1
+  fi
+done
+echo "OK: shared CLI UI single source (install.sh embed block in sync; dev scripts on ui_*)"
+
 # 5. Updater help-sentinel contract
 f="scripts/update.sh"
 for marker in '# help-begin' '# help-end'; do

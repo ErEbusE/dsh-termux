@@ -51,152 +51,6 @@ REPO="${DSH_REPO:-ErEbusE/dsh-termux}"
 # npm's arborist can OOM at the ~2GB default V8 heap on arm64.
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
 
-# --- Adaptive terminal styling (DeepSeek Harness palette) --------------------
-DSH_UI_STYLE=1
-USE_COLOR=0
-USE_TRUECOLOR=0
-if [ -z "${NO_COLOR:-}" ] && [ "${TERM:-}" != "dumb" ] && { [ -t 1 ] || [ -t 2 ]; }; then
-  USE_COLOR=1
-  case "${COLORTERM:-}:${TERM:-}" in
-    *truecolor*|*24bit*|*direct*) USE_TRUECOLOR=1 ;;
-  esac
-fi
-
-DS_BLUE_500="" DS_BLUE_450="" DS_BLUE_300="" DS_ICE=""
-DS_TEXT="" DS_SUB="" DS_MUTED="" DS_DIM=""
-DS_GREEN="" DS_AMBER="" DS_RED="" BOLD="" NC=""
-
-if [ "$USE_COLOR" = "1" ]; then
-  BOLD=$'\033[1m'
-  NC=$'\033[0m'
-  if [ "$USE_TRUECOLOR" = "1" ]; then
-    DS_BLUE_500=$'\033[38;2;57;100;254m'    # #3964fe
-    DS_BLUE_450=$'\033[38;2;86;134;254m'    # #5686fe
-    DS_BLUE_300=$'\033[38;2;122;170;255m'   # #7aaaff
-    DS_ICE=$'\033[38;2;183;200;254m'        # #b7c8fe
-    DS_TEXT=$'\033[38;2;249;250;251m'       # #f9fafb
-    DS_SUB=$'\033[38;2;207;211;214m'        # #cfd3d6
-    DS_MUTED=$'\033[38;2;129;133;140m'      # #81858c
-    DS_DIM=$'\033[38;2;97;102;107m'         # #61666b
-    DS_GREEN=$'\033[38;2;65;201;119m'       # #41c977
-    DS_AMBER=$'\033[38;2;221;134;41m'       # #dd8629
-    DS_RED=$'\033[38;2;250;66;62m'          # #fa423e
-  elif [[ "${TERM:-}" == *256color* ]]; then
-    DS_BLUE_500=$'\033[38;5;63m'
-    DS_BLUE_450=$'\033[38;5;69m'
-    DS_BLUE_300=$'\033[38;5;111m'
-    DS_ICE=$'\033[38;5;153m'
-    DS_TEXT=$'\033[1;37m'
-    DS_SUB=$'\033[38;5;252m'
-    DS_MUTED=$'\033[38;5;244m'
-    DS_DIM=$'\033[38;5;240m'
-    DS_GREEN=$'\033[38;5;78m'
-    DS_AMBER=$'\033[38;5;214m'
-    DS_RED=$'\033[38;5;203m'
-  else
-    DS_BLUE_500=$'\033[0;34m'
-    DS_BLUE_450=$'\033[1;34m'
-    DS_BLUE_300=$'\033[0;36m'
-    DS_ICE=$'\033[1;36m'
-    DS_TEXT=$'\033[1;37m'
-    DS_SUB=$'\033[0;37m'
-    DS_MUTED=$'\033[0;2m'
-    DS_DIM=$'\033[0;2m'
-    DS_GREEN=$'\033[0;32m'
-    DS_AMBER=$'\033[0;33m'
-    DS_RED=$'\033[0;31m'
-  fi
-fi
-
-TERM_COLS="${COLUMNS:-}"
-if [ -z "$TERM_COLS" ] && command -v tput >/dev/null 2>&1; then
-  TERM_COLS="$(tput cols 2>/dev/null || true)"
-fi
-if ! [[ "${TERM_COLS:-}" =~ ^[0-9]+$ ]] || [ "$TERM_COLS" -lt 20 ]; then
-  TERM_COLS=60
-fi
-
-RULE_WIDTH=$(( TERM_COLS - 4 ))
-[ "$RULE_WIDTH" -lt 36 ] && RULE_WIDTH=36
-[ "$RULE_WIDTH" -gt 52 ] && RULE_WIDTH=52
-
-RULE_POOL="────────────────────────────────────────────────────────────"
-
-ui_rule() {
-  printf '  %s%s%s\n' "$DS_DIM" "${RULE_POOL:0:RULE_WIDTH}" "$NC"
-}
-
-ui_header() {
-  local subtitle="${1:-Updater}"
-  printf '\n'
-  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
-    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
-  printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
-  ui_rule
-}
-
-ui_ok() {
-  printf '  %s✓%s  %s%-11s%s %s%s%s\n' \
-    "$DS_GREEN" "$NC" "$DS_SUB" "$1" "$NC" "$DS_TEXT" "$2" "$NC"
-}
-
-ui_info() {
-  printf '  %s·%s  %s%-11s%s %s%s%s\n' \
-    "$DS_BLUE_300" "$NC" "$DS_MUTED" "$1" "$NC" "$DS_SUB" "$2" "$NC"
-}
-
-ui_warn() {
-  printf '  %s!%s  %s%-11s%s %s%s%s\n' \
-    "$DS_AMBER" "$NC" "$DS_AMBER" "$1" "$NC" "$DS_SUB" "$2" "$NC" >&2
-}
-
-ui_err() {
-  printf '  %s✕%s  %s%-11s%s %s%s%s\n' \
-    "$DS_RED" "$NC" "$DS_RED" "$1" "$NC" "$DS_TEXT" "$2" "$NC" >&2
-}
-
-ui_hint() {
-  printf '     %s╰%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$1" "$NC" >&2
-}
-
-ui_display_path() {
-  if declare -F dsh_display_path >/dev/null 2>&1; then
-    dsh_display_path "$1"
-  else
-    printf '%s' "$1"
-  fi
-}
-
-dump_log_on_error() {
-  local logfile="$1" line clean
-  [ -s "$logfile" ] || return 0
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    clean="${line#!! }"
-    case "$line" in
-      *"!!"*|*"npm error"*|*"ERR!"*|*"curl:"*|*"error:"*|*"FAIL"*)
-        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_RED" "$clean" "$NC" >&2 ;;
-      *)
-        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$clean" "$NC" >&2 ;;
-    esac
-  done < "$logfile"
-}
-
-dump_warn_text() {
-  local text="$1" line trimmed
-  [ -n "$text" ] || return 0
-  while IFS= read -r line; do
-    trimmed="${line#"${line%%[![:space:]]*}"}"
-    [ -n "$trimmed" ] || continue
-    case "$trimmed" in
-      WARNING:*)
-        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_AMBER" "${trimmed#WARNING: }" "$NC" >&2 ;;
-      *)
-        printf '     %s│%s  %s%s%s\n' "$DS_DIM" "$NC" "$DS_MUTED" "$trimmed" "$NC" >&2 ;;
-    esac
-  done <<< "$text"
-}
-
 # --- Unified temp cleanup & Braille spinner runner ---------------------------
 CLEANUP_DIRS=()
 SPINNER_PID=""
@@ -280,26 +134,7 @@ print_completion() {
   printf '\n'
   ui_rule
   printf '\n'
-  if [ "$TERM_COLS" -ge 50 ]; then
-    printf '  %s   ▄      ▄   %s  %s│%s  %s%sDeepSeek Harness%s  %sv%s%s\n' \
-      "$DS_BLUE_500" "$NC" "$DS_DIM" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$proj_ver" "$NC"
-    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s  %s│%s  %s%s%s\n' \
-      "$DS_BLUE_450" "$NC" "$DS_DIM" "$NC" "$DS_TEXT" "$transition" "$NC"
-    printf '  %s█░░█ ▀▀▀█ █░░█%s  %s│%s  %s%s%s\n' \
-      "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC" "$DS_SUB" "$meta_line" "$NC"
-    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s  %s│%s  %sAgent = Model + Harness%s\n' \
-      "$DS_ICE" "$NC" "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
-  else
-    printf '  %s   ▄      ▄   %s\n' "$DS_BLUE_500" "$NC"
-    printf '  %s█▀▀█ █▀▀▀ █▀▀▄%s\n' "$DS_BLUE_450" "$NC"
-    printf '  %s█░░█ ▀▀▀█ █░░█%s\n' "$DS_BLUE_300" "$NC"
-    printf '  %s▀▀▀▀ ▀▀▀▀ ▀  ▀%s\n' "$DS_ICE" "$NC"
-    printf '\n'
-    printf '  %s%sDeepSeek Harness%s  %sv%s%s\n' "$BOLD" "$DS_TEXT" "$NC" "$DS_BLUE_300" "$proj_ver" "$NC"
-    printf '  %s%s%s\n' "$DS_TEXT" "$transition" "$NC"
-    printf '  %s%s%s\n' "$DS_SUB" "$meta_line" "$NC"
-    printf '  %sAgent = Model + Harness%s\n' "$DS_MUTED" "$NC"
-  fi
+  ui_brand_banner "$proj_ver" "$transition" "$meta_line"
   printf '\n'
 
   local cmd="${DSH_CMD_NAME:-dsh}"
@@ -342,7 +177,7 @@ highlight_inline_code() {
 style_usage_token() {
   local core="$1" pre="" suf=""
   while [[ "$core" == "["* ]]; do pre+="${DS_DIM}["; core="${core#\[}"; done
-  while [[ "$core" == *"]" ]]; do suf="${DS_DIM}]${suf}"; core="${core%\]}"; done
+  while [[ "$core" == *"]" ]]; do suf="${DS_DIM}]${suf}"; core="${core%]}"; done
   if [ "$core" = "|" ]; then
     printf '%s%s|%s%s' "$pre" "$DS_DIM" "$suf" "$NC"
   elif [[ "$core" == -* ]]; then
@@ -482,12 +317,12 @@ done
 
 require_runtime() {
   if [ ! -x "$NODE_BIN" ]; then
-    ui_err "Runtime" "glibc Node not found at $(ui_display_path "$NODE_BIN")"
+    ui_err "Runtime" "glibc Node not found at $(dsh_display_path "$NODE_BIN")"
     ui_hint "Install or rebuild with: bash scripts/setup.sh"
     exit 1
   fi
   if [ ! -d "$APP_DIR/node_modules/@deepseek-ai/dsh" ]; then
-    ui_err "Runtime" "dsh is not installed in $(ui_display_path "$APP_DIR")"
+    ui_err "Runtime" "dsh is not installed in $(dsh_display_path "$APP_DIR")"
     ui_hint "Install or rebuild with: bash scripts/setup.sh"
     exit 1
   fi
@@ -624,15 +459,6 @@ rewrite_launcher() {
   ln -sf "$wrapper" "$BIN_DIR/dsh"
 }
 
-summarize_patch_log() {
-  local logfile="$1" applied skipped markers
-  applied="$(grep -cF 'OK (patch matches the installed version)' "$logfile" 2>/dev/null || true)"
-  skipped="$(grep -cF -- '-- skipped:' "$logfile" 2>/dev/null || true)"
-  markers="$(grep -cF 'OK marker present:' "$logfile" 2>/dev/null || true)"
-  printf 'applied %d, skipped %d (%d markers verified)' \
-    "${applied:-0}" "${skipped:-0}" "${markers:-0}"
-}
-
 # --- Subcommand: check -------------------------------------------------------
 
 _fetch_check_remote() {
@@ -743,7 +569,7 @@ cmd_patches() {
 
   stage="$work/stage"
   if [ -n "$FROM_PATH" ]; then
-    src_desc="$(ui_display_path "$FROM_PATH")"
+    src_desc="$(dsh_display_path "$FROM_PATH")"
   else
     run_with_spinner "Checking latest release..." "$work/tag.log" latest_release_tag || true
     src_desc="$(tr -d '[:space:]' < "$work/tag.log" 2>/dev/null || echo latest)"
@@ -800,7 +626,7 @@ cmd_patches() {
     ui_hint "See PATCHES.md to update any drifted patch."
     exit 1
   fi
-  patch_summary="$(summarize_patch_log "$work/apply.log")"
+  patch_summary="$(dsh_summarize_patch_log "$work/apply.log")"
   ui_ok "Patches" "$patch_summary"
 
   # Reload common.sh in parent shell so TTY rewrite_launcher uses new templates.
@@ -810,7 +636,7 @@ cmd_patches() {
   if [ "${DSH_SKIP_LAUNCHER_REWRITE:-0}" = "1" ]; then
     ui_ok "Launcher" "preserved (${DSH_CMD_NAME:-dsh-staging})"
   else
-    ui_ok "Launcher" "$(ui_display_path "$BIN_DIR/dsh") -> $(ui_display_path "$RUNTIME_DIR/bin/dsh")"
+    ui_ok "Launcher" "$(dsh_display_path "$BIN_DIR/dsh") -> $(dsh_display_path "$RUNTIME_DIR/bin/dsh")"
   fi
 
   print_completion "$new_ver" "patches v${old_ver} -> v${new_ver}" \
@@ -1015,7 +841,7 @@ cmd_node() {
     exit 2
   fi
   if [ ! -d "$RUNTIME_DIR" ]; then
-    ui_err "Runtime" "Runtime directory not found at $(ui_display_path "$RUNTIME_DIR")"
+    ui_err "Runtime" "Runtime directory not found at $(dsh_display_path "$RUNTIME_DIR")"
     ui_hint "Install first with install.sh or bash scripts/setup.sh"
     exit 1
   fi
@@ -1044,19 +870,19 @@ cmd_node() {
       ui_err "Source" "Path not found: $FROM_PATH"
       exit 1
     fi
-    if ! ask_yes_no "Install Node.js from $(ui_display_path "$FROM_PATH")?"; then
+    if ! ask_yes_no "Install Node.js from $(dsh_display_path "$FROM_PATH")?"; then
       ui_info "Status" "Aborted by user."
       exit 1
     fi
     staged="$RUNTIME_DIR/node.new.$$"
     CLEANUP_DIRS+=("$staged")
-    if ! run_with_spinner "Staging & verifying Node.js from $(ui_display_path "$FROM_PATH")..." "$work/install.log" \
+    if ! run_with_spinner "Staging & verifying Node.js from $(dsh_display_path "$FROM_PATH")..." "$work/install.log" \
       _stage_and_swap_node "$work" "$FROM_PATH" "$target_ver" "$staged"; then
-      ui_err "Node.js" "Failed to install Node.js from $(ui_display_path "$FROM_PATH")."
+      ui_err "Node.js" "Failed to install Node.js from $(dsh_display_path "$FROM_PATH")."
       dump_log_on_error "$work/install.log"
       exit 1
     fi
-    ui_ok "Node.js" "installed from $(ui_display_path "$FROM_PATH") (${LAST_ELAPSED}s)"
+    ui_ok "Node.js" "installed from $(dsh_display_path "$FROM_PATH") (${LAST_ELAPSED}s)"
   else
     auto_refresh_machinery "$work"
     if [ -z "$target_ver" ]; then
@@ -1354,7 +1180,7 @@ cmd_dsh() {
     ui_hint "See PATCHES.md to update the failing patch."
     exit 1
   fi
-  patch_summary="$(summarize_patch_log "$work/patches.log")"
+  patch_summary="$(dsh_summarize_patch_log "$work/patches.log")"
   ui_ok "Patches" "$patch_summary"
 
   if ! run_with_spinner "Configuring glibc ELFs..." "$work/elf.log" \

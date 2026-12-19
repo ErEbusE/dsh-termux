@@ -23,15 +23,28 @@ DSH_VERSION="${DSH_VERSION:-@deepseek-ai/dsh@latest}"
 # pays for it.
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
 
-echo "==> [install-dsh] Installing dsh"
+ui_stage_header "dsh Install"
+ui_info "Runtime" "$(dsh_display_path "$RUNTIME_DIR")"
+ui_info "App dir" "$(dsh_display_path "$APP_DIR")"
+
+LOG_ROOT="${TMPDIR:-$HOME/.cache/dsh-termux}"
+mkdir -p "$LOG_ROOT"
+LOG_DIR="$(mktemp -d "$LOG_ROOT/dsh-install-dsh.XXXXXXXX")"
+trap 'rm -rf "$LOG_DIR"' EXIT
 
 if [ ! -x "$NODE_BIN" ]; then
-  echo "!! glibc Node not found. Run: bash scripts/install-node.sh" >&2
+  ui_err "Runtime" "glibc Node not found at $(dsh_display_path "$NODE_BIN")."
+  ui_hint "Run: bash scripts/install-node.sh"
   exit 1
 fi
 
 # Idempotent: 01 normally did this, but this script is runnable on its own.
-configure_glibc_node "$NODE_BIN"
+if ! configure_glibc_node "$NODE_BIN" >"$LOG_DIR/node.log" 2>&1; then
+  ui_err "Runtime" "Failed to configure glibc Node."
+  dump_log_on_error "$LOG_DIR/node.log"
+  exit 1
+fi
+ui_ok "Runtime" "glibc Node ready"
 
 # --- Support floor (ADR-001) -------------------------------------------------
 # Same contract as the updater: turn the requested spec into ONE exact version
@@ -39,47 +52,56 @@ configure_glibc_node "$NODE_BIN"
 # costs one registry query here (this script has no dist-tags list of its own);
 # an exact version is compared locally. Unresolvable input is refused — handing
 # the spec to npm unchecked is exactly what this guard exists to prevent.
-DSH_TARGET_VERSION="$(dsh_resolve_target_version "$DSH_VERSION" "$NODE_BIN" "$NPM_CLI")" || {
-  echo "!! Cannot resolve DSH_VERSION='$DSH_VERSION' to a single @deepseek-ai/dsh version." >&2
-  echo "   Use '@deepseek-ai/dsh@<version|dist-tag>'; ranges and other npm specs are" >&2
-  echo "   refused rather than guessed (leave DSH_VERSION unset for the default target)." >&2
+if ! DSH_TARGET_VERSION="$(dsh_resolve_target_version "$DSH_VERSION" "$NODE_BIN" "$NPM_CLI")"; then
+  ui_err "Version" "Cannot resolve DSH_VERSION='$DSH_VERSION' to a single @deepseek-ai/dsh version."
+  ui_hint "Use '@deepseek-ai/dsh@<version|dist-tag>'; ranges and other npm specs are refused rather than guessed."
+  ui_hint "Leave DSH_VERSION unset for the default target."
   exit 1
-}
+fi
 FLOOR_RC=0; dsh_version_below_floor "$DSH_TARGET_VERSION" || FLOOR_RC=$?
 case "$FLOOR_RC" in
-  0) dsh_floor_refusal "$DSH_TARGET_VERSION" "install"; exit 1 ;;
+  0)
+    dsh_floor_refusal "$DSH_TARGET_VERSION" "install" >"$LOG_DIR/floor.log" 2>&1 || true
+    ui_err "Version" "Refusing to install dsh ${DSH_TARGET_VERSION} (below floor ${DSH_NPM_SUPPORT_FLOOR})."
+    dump_log_on_error "$LOG_DIR/floor.log"
+    exit 1 ;;
   1) ;;
-  *) echo "!! Resolved target '$DSH_TARGET_VERSION' is not a dsh version I can compare." >&2
-     exit 1 ;;
+  *)
+    ui_err "Version" "Resolved target '$DSH_TARGET_VERSION' is not a dsh version I can compare."
+    exit 1 ;;
 esac
 DSH_VERSION="@deepseek-ai/dsh@$DSH_TARGET_VERSION"
-echo "    target resolved: $DSH_VERSION"
+ui_info "Target" "$DSH_VERSION"
 
 mkdir -p "$APP_DIR"
 cd "$APP_DIR"
 
 if [ ! -f package.json ]; then
-  echo "==> Initializing $APP_DIR ..."
+  ui_step "Init" "Initializing $(dsh_display_path "$APP_DIR")"
   run_glibc_node "$NODE_BIN" "$NPM_CLI" init -y >/dev/null 2>&1
 fi
 
 if [ -d node_modules/@deepseek-ai/dsh ]; then
-  echo "    dsh already installed in $APP_DIR"
+  ui_info "Installed" "dsh already installed in $(dsh_display_path "$APP_DIR")"
   if ask_yes_no "Reinstall / update dsh (npm install $DSH_VERSION)?"; then
-    echo "==> Installing $DSH_VERSION (--ignore-scripts) ..."
+    ui_step "Install" "$DSH_VERSION (--ignore-scripts)"
     run_glibc_node "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts
+    ui_ok "Installed" "$DSH_VERSION"
   else
-    echo "    Keeping existing install."
+    ui_info "Status" "Keeping existing install."
   fi
 else
-  echo "    Will install: $DSH_VERSION"
   if ask_yes_no "Install dsh now?"; then
-    echo "==> Installing $DSH_VERSION (--ignore-scripts) ..."
+    ui_step "Install" "$DSH_VERSION (--ignore-scripts)"
     run_glibc_node "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts
+    ui_ok "Installed" "$DSH_VERSION"
   else
-    echo "!! dsh is required. Aborting." >&2
+    ui_err "dsh" "dsh is required. Aborting."
     exit 1
   fi
 fi
 
-echo "==> [install-dsh] Done. Next: scripts/apply-patches.sh"
+ui_ok "dsh" "install complete"
+if [ "${DSH_SUBSTAGE:-0}" != "1" ]; then
+  ui_info "Next" "bash scripts/apply-patches.sh"
+fi

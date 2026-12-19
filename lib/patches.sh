@@ -336,3 +336,16 @@ dsh_apply_patch_set() {
   fi
   dsh_verify_patch_markers "$work_dir" "${applied[@]}"
 }
+
+# dsh_summarize_patch_log <logfile>
+# Format a one-line summary from captured dsh_apply_patch_set output so callers
+# (scripts/apply-patches.sh, scripts/update.sh) share one source of truth for
+# the log patterns above.
+dsh_summarize_patch_log() {
+  local logfile="$1" applied skipped markers
+  applied="$(grep -cF 'OK (patch matches the installed version)' "$logfile" 2>/dev/null || true)"
+  skipped="$(grep -cF -- '-- skipped:' "$logfile" 2>/dev/null || true)"
+  markers="$(grep -cF 'OK marker present:' "$logfile" 2>/dev/null || true)"
+  printf 'applied %d, skipped %d (%d markers verified)' \
+    "${applied:-0}" "${skipped:-0}" "${markers:-0}"
+}
