@@ -248,17 +248,15 @@ if _dsh_semver_parts "$dsh_pin_ver" >/dev/null 2>&1; then
 fi
 echo "OK: semver, support floor ($DSH_NPM_SUPPORT_FLOOR), spec & dist-tag helpers (DSH_VERSION=$DSH_PIN)"
 
-# --- 5. Patch helper regression guard (silent git-apply skip must fail) -----
-entry="${DSH_PATCH_SET[0]}"
-patch="${entry%%:*}"; rest="${entry#*:}"; rel="${rest%%:*}"
+# --- 5. Patch engine regression guard (unpatchable target must fail) --------
 probe="$TMP/patch-probe"
-target="$probe/node_modules/@deepseek-ai/$rel"
+target="$probe/node_modules/@deepseek-ai/dsh-session-persistence-jsonl/lib/index.js"
 mkdir -p "$(dirname "$target")"
 : > "$target"
-if dsh_apply_patch "$probe" "$REPO/patches/$patch" "$rel" >/dev/null 2>&1; then
-  fail "dsh_apply_patch reported success on an empty unpatchable file ($patch)"
+if dsh_apply_patch_set "$probe" "$REPO/patches" >/dev/null 2>&1; then
+  fail "dsh_apply_patch_set reported success on an empty unpatchable file"
 fi
-echo "OK: dsh_apply_patch fails loudly on unpatchable target ($patch)"
+echo "OK: dsh_apply_patch_set fails loudly on unpatchable target"
 
 # --- 6. scripts/staging.sh credential sync & clean isolation ----------------
 ST_PROD="$TMP/st-prod-dsh"
@@ -798,30 +796,36 @@ printf 'const x = 1;\n' > "$U_RT/app/node_modules/@deepseek-ai/dsh-mock/lib/inde
 printf '// mock dsh\n' > "$U_RT/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
 : > "$U_RT/node/lib/node_modules/npm/bin/npm-cli.js"
 
-cat > "$U_FROM/patches/mock-fix.patch" <<'MPATCH'
-diff --git a/dsh-mock/lib/index.js b/dsh-mock/lib/index.js
---- a/dsh-mock/lib/index.js
-+++ b/dsh-mock/lib/index.js
-@@ -1 +1 @@
--const x = 1;
-+const x = 1; // dsh-mock-marker
-MPATCH
+cp "$REPO/patches/apply.mjs" "$U_FROM/patches/apply.mjs"
+cp "$REPO/patches/compat-v2.patch" "$U_FROM/patches/compat-v2.patch"
+cat > "$U_FROM/patches/rules.mjs" <<'MRULES'
+export const PATCH_RULES = [
+  {
+    id: "mock-fix",
+    required: true,
+    targets: [{ rel: "dsh-mock/lib/index.js", marker: "dsh-mock-marker" }],
+    apply(src) {
+      if (!src.includes("const x = 1;")) throw new Error("mock anchor missing");
+      return src.replace("const x = 1;", "const x = 1; // dsh-mock-marker");
+    },
+  },
+];
+export const GLOBAL_INVARIANTS = [];
+MRULES
 
 cp "$REPO/lib/common.sh" "$U_FROM/lib/common.sh"
+cp "$REPO/lib/patches.sh" "$U_FROM/lib/patches.sh"
 cp "$REPO/scripts/update.sh" "$U_FROM/scripts/update.sh"
-awk '
-  /^DSH_PATCH_SET=\(/ { in_set=1; print "DSH_PATCH_SET=("; print "  \"mock-fix.patch:dsh-mock/lib/index.js:dsh-mock-marker\""; print ")"; next }
-  in_set && /^\)/ { in_set=0; next }
-  !in_set { print }
-' "$REPO/lib/patches.sh" > "$U_FROM/lib/patches.sh"
 printf '9.9.9-test\n' > "$U_FROM/VERSION"
 cp "$REPO/NODE_VERSION" "$U_FROM/NODE_VERSION"
 
 cp "$U_FROM/lib/common.sh" "$U_FROM/lib/patches.sh" "$U_RT/lib/"
 cp "$U_FROM/scripts/update.sh" "$U_RT/scripts/"
-cp "$U_FROM/patches/mock-fix.patch" "$U_RT/patches/"
+cp "$U_FROM/patches/apply.mjs" "$U_FROM/patches/rules.mjs" "$U_FROM/patches/compat-v2.patch" "$U_RT/patches/"
 cp "$U_FROM/VERSION" "$U_RT/VERSION"
 cp "$U_FROM/NODE_VERSION" "$U_RT/NODE_VERSION"
+export DSH_PATCH_NODE
+DSH_PATCH_NODE="$(command -v node)"
 
 cat > "$U_RT/node/bin/node" <<'UNODE'
 #!/bin/sh
@@ -1320,15 +1324,17 @@ rm -rf "$FAIL_PATCH_SRC" "$FAIL_PATCH_RT"
 cp -R "$U_FROM" "$FAIL_PATCH_SRC"
 cp -R "$U_RT" "$FAIL_PATCH_RT"
 printf '9.9.99-badpatch\n' > "$FAIL_PATCH_SRC/VERSION"
-cat > "$FAIL_PATCH_SRC/patches/mock-fix.patch" <<'BADPATCH'
-diff --git a/dsh-mock/lib/index.js b/dsh-mock/lib/index.js
-index 1111111..2222222 100644
---- a/dsh-mock/lib/index.js
-+++ b/dsh-mock/lib/index.js
-@@ -1 +1 @@
--this line definitely does not match target
-+replaced
-BADPATCH
+cat > "$FAIL_PATCH_SRC/patches/rules.mjs" <<'BADRULES'
+export const PATCH_RULES = [
+  {
+    id: "mock-fix",
+    required: true,
+    targets: [{ rel: "dsh-mock/lib/index.js", marker: "dsh-mock-marker" }],
+    apply() { throw new Error("this anchor definitely does not match target"); },
+  },
+];
+export const GLOBAL_INVARIANTS = [];
+BADRULES
 bad_patch_rc=0
 bad_patch_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$FAIL_PATCH_RT" DSH_BIN_DIR="$U_BIN" \
@@ -1380,4 +1386,42 @@ PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
 [ "$(tr -d '[:space:]' < "$NO_AUTO_RT/VERSION")" = "1.0.0-old" ] \
   || fail "update.sh node unexpectedly modified VERSION without re-applying patches"
 
-echo "OK: scripts/update.sh offline mock E2E (check read-only, patches --from/failure propagation, atomic self-update, TTY reload, node --from/npm check/SHA-256/auto-upgrade/no machinery drift, floor guard, staging isolation, TTY help & errors)"
+# (f) Downgrade guard: refuse silent 0.4.0-alpha.1 -> 0.3.0-rc.4 under -y (warn v3 storage), allow with --force
+U_DOWN_RT="$TMP/upd-downgrade"
+rm -rf "$U_DOWN_RT"
+cp -R "$U_RT" "$U_DOWN_RT"
+sed -i 's/echo "0.3.0-test"/echo "0.4.0-alpha.1"/' "$U_DOWN_RT/node/bin/node"
+chmod +x "$U_DOWN_RT/node/bin/node"
+down_rc=0
+down_err="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_DOWN_RT" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_DOWN_RT/scripts/update.sh" -v 0.3.0-rc.4 -y 2>&1 >/dev/null)" || down_rc=$?
+[ "$down_rc" -ne 0 ] || fail "update.sh -y silently downgraded 0.4.0-alpha.1 -> 0.3.0-rc.4"
+grep -qF 'Refusing silent downgrade' <<< "$down_err" || fail "downgrade guard missing refusal message: $down_err"
+grep -qF 'version-mismatch' <<< "$down_err" || fail "downgrade guard missing v3 storage warning: $down_err"
+
+force_down_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_DOWN_RT" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_DOWN_RT/scripts/update.sh" -v 0.3.0-rc.4 -y --force 2>&1)"
+grep -qF 'applied 1, skipped 0 (1 markers verified)' <<< "$force_down_out" \
+  || fail "update.sh --force downgrade did not proceed past guard: $force_down_out"
+
+# (g) v2.2.1 -> v3.0.0 single-hop compat bridge contract check
+PS_TAR="$TMP/v3-patches.tar.gz"
+PS_STAGE="$TMP/v3-patches-stage"
+mkdir -p "$PS_STAGE"
+bash "$REPO/packaging/build-patchset.sh" -r "$REPO" -o "$PS_TAR" >/dev/null
+tar -xzf "$PS_TAR" -C "$PS_STAGE" lib scripts patches VERSION NODE_VERSION
+for req in lib/common.sh lib/patches.sh scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION; do
+  [ -f "$PS_STAGE/$req" ] || fail "patchset tarball missing $req"
+done
+compgen -G "$PS_STAGE/patches/*.patch" >/dev/null || fail "v2.2.1 compat: patchset has no patches/*.patch"
+compat_entries="$(bash -c 'source "$1"; printf "%s\n" "${DSH_PATCH_SET[@]}"' _ "$PS_STAGE/lib/patches.sh")"
+[ -n "$compat_entries" ] || fail "v2.2.1 compat: empty DSH_PATCH_SET"
+while IFS= read -r e; do
+  [ -n "$e" ] || continue
+  [ -f "$PS_STAGE/patches/${e%%:*}" ] || fail "v2.2.1 compat: missing ${e%%:*}"
+done <<< "$compat_entries"
+
+unset DSH_PATCH_NODE
+echo "OK: scripts/update.sh offline mock E2E (check read-only, Node patch engine, atomic self-update, TTY reload, downgrade guard, v2.2.1 bridge, node SHA-256/auto-upgrade, floor guard, staging isolation, TTY help & errors)"

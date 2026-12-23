@@ -1,52 +1,18 @@
 name: patch-check
 
-# The expensive half of verification: install dsh from npm, apply the Android
-# patch set to the published lib files, and boot the result. It answers exactly
-# one question — "do our patches still fit upstream dsh?" — and that is a
-# function of what UPSTREAM publishes, not of what a pull request changes.
-# Hence the triggers:
-#   - the patch inputs change (patches/, the registry, the pinned Node version);
-#   - a release is imminent: a pull request that touches VERSION is by definition
-#     the one that will trigger release.yml (keep the VERSION bump in its own
-#     commit on the triggering branch), and that is the moment a stale patch
-#     set would get baked into a shipped artifact;
-#   - workflow_dispatch, to aim it at any npm spec from any branch.
-#
-# There is deliberately NO schedule. A nightly poll costs a run entry every day
-# whether or not upstream moved, and the failure it guards against is mild:
-# scripts/update.sh and scripts/setup.sh both stop loudly when a patch will not apply, so
-# nobody is served a broken install -- the maintainer just finds out on the next
-# update instead of the next morning. Running it where it matters (patch edits,
-# and the release-bound pull request) buys the same protection without spending
-# an entry a day to record that nothing happened.
-# Everything a pull request can break WITHOUT an npm install is covered by
-# verify.yml, which always runs and finishes in seconds. Note that verify.yml
-# also statically checks DSH_PATCH_SET against patches/ on every pull request,
-# so a registry/patch mismatch still surfaces even if these path filters miss.
-#
-# The scratch dir lives inside the checkout on purpose: that is what the
-# release build does too, and `git apply --directory=...` silently skips
-# patches whose paths sit outside the current dir when the target is inside a
-# git work tree. lib/patches.sh handles that; running the shared helper
-# here keeps CI on the same code path as the device scripts.
+# Full npm install + Node.js patch engine + real arm64 behavior probes against
+# upstream @deepseek-ai/dsh (including Landlock, dsoffice, SameSite=Lax, and
+# Android VIEW intent Fetch-Metadata checks via tests/probes.sh).
 
-# NOTE: the two path lists below are duplicated on purpose — GitHub Actions
-# does not support YAML anchors/aliases. They are ALMOST identical: 'VERSION'
-# is deliberately pull-request-only. On main that same content was just verified
-# by the pull request, and release.yml's own build applies the patch set and
-# fails loudly regardless, so re-running the 12-minute job on the merge commit
-# would buy nothing.
 on:
   pull_request:
     paths:
       - 'patches/**'
       - 'lib/patches.sh'
       - 'DSH_VERSION'
-      # The boot smoke runs under this Node; a version bump must be re-smoked.
       - 'NODE_VERSION'
-      # A VERSION bump means this branch is about to cut a release: verify the
-      # patch set against the newest npm dsh BEFORE release.yml bundles it.
       - 'VERSION'
+      - 'tests/probes.sh'
       - '.github/workflows/patch-check.yml'
   push:
     branches: [main]
@@ -55,6 +21,7 @@ on:
       - 'lib/patches.sh'
       - 'DSH_VERSION'
       - 'NODE_VERSION'
+      - 'tests/probes.sh'
       - '.github/workflows/patch-check.yml'
   workflow_dispatch:
     inputs:
@@ -72,26 +39,17 @@ concurrency:
 
 jobs:
   patches:
-    runs-on: ubuntu-latest
-    # The npm install alone takes ~16 minutes (186 packages, ~286MB). Cap it so
-    # a hung registry cannot burn the 6-hour default.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:
-          # 单一事实源: 仓库根 NODE_VERSION 文件 (与设备脚本/release 构建同源),
-          # 顺带把 CI 从 "24 浮动" 钉到精确版本。
           node-version-file: NODE_VERSION
-          # setup-node >=5 caches the package manager automatically. There is no
-          # lockfile at the repo root (the scratch install lives in work/), and a
-          # fresh resolve against the registry is the point of this job, so the
-          # cache is off on purpose.
           package-manager-cache: false
-
-      - name: Create scratch dir
-        run: mkdir -p work
 
       - name: Install dsh (--ignore-scripts)
         env:
@@ -100,127 +58,22 @@ jobs:
           set -euo pipefail
           FILE_DSH_SPEC="$(tr -d '[:space:]' < DSH_VERSION 2>/dev/null || true)"
           DSH_SPEC="${INPUT_DSH_VERSION:-${FILE_DSH_SPEC:-@deepseek-ai/dsh@latest}}"
+          mkdir -p work
           cd work
           npm init -y >/dev/null
           npm install "$DSH_SPEC" --ignore-scripts --no-audit --no-fund
           node -e 'const p=require("./node_modules/@deepseek-ai/dsh/package.json");console.log("installed dsh",p.version)'
 
-      - name: Apply patches to node_modules lib files
+      - name: Apply patches & verify manifest/invariants
         run: |
           set -euo pipefail
           source lib/patches.sh
           dsh_apply_patch_set "$GITHUB_WORKSPACE/work" "$GITHUB_WORKSPACE/patches"
+          dsh_verify_patch_set "$GITHUB_WORKSPACE/work" "$GITHUB_WORKSPACE/patches"
 
-      - name: Verify patched markers present
-        run: |
-          set -euo pipefail
-          source lib/patches.sh
-          # The verified list derives from DSH_PATCH_SET (the single registry):
-          # every entry applicable to the installed dsh version must show its
-          # marker. Conditional entries whose precondition is absent are
-          # filtered by the same dsh_patch_applicable the apply step used, so
-          # per-generation patches verify only where they apply.
-          applicable=()
-          for entry in "${DSH_PATCH_SET[@]}"; do
-            if dsh_patch_applicable "$GITHUB_WORKSPACE/work" "$entry"; then
-              applicable+=("$entry")
-            fi
-          done
-          dsh_verify_patch_markers "$GITHUB_WORKSPACE/work" "${applicable[@]}"
-          echo "OK: all patches applied"
+      - name: Behavior probes (arm64 + web boot + SameSite=Lax + Fetch Metadata)
+        run: bash tests/run.sh probe "$GITHUB_WORKSPACE/work" "$(command -v node)"
 
-      # Guard the failure mode that let this check report success while the
-      # libs stayed unpatched: an apply that does not actually change the
-      # target must exit non-zero instead of printing OK. The probe derives its
-      # patch and target from DSH_PATCH_SET so renaming a patch cannot orphan
-      # this guard.
-      - name: Regression guard (silent git-apply skip must fail)
-        run: |
-          set -euo pipefail
-          source lib/patches.sh
-          entry="${DSH_PATCH_SET[0]}"
-          patch="${entry%%:*}"; rest="${entry#*:}"; rel="${rest%%:*}"
-          probe="$RUNNER_TEMP/probe"
-          rm -rf "$probe"
-          target="$probe/node_modules/@deepseek-ai/$rel"
-          # dirname, not ${rel%/*}: a future registry entry without a slash
-          # would make the latter create the TARGET as a directory, and the
-          # probe would then fail with "Is a directory" instead of asserting.
-          mkdir -p "$(dirname "$target")"
-          # An empty file cannot accept the patch, so a helper that really
-          # applies (and checks) must exit non-zero here.
-          : > "$target"
-          if dsh_apply_patch "$probe" "$GITHUB_WORKSPACE/patches/$patch" "$rel"; then
-            echo "FAIL: patch helper reported success on a file it cannot patch"
-            exit 1
-          fi
-          echo "OK: helper fails loudly instead of skipping silently ($patch)"
-
-      - name: Boot smoke (CLI version + web listen)
-        run: |
-          set -euo pipefail
-          cd work
-          DSH_BIN=node_modules/@deepseek-ai/dsh/lib/bin.js
-          node --expose-internals "$DSH_BIN" --version
-
-          # `dsh web --port 0` picks a free port and prints the URL it serves.
-          node --expose-internals "$DSH_BIN" web --port 0 --no-open \
-            </dev/null >web.log 2>&1 &
-          PID=$!
-          # Capture the URL dsh actually prints, INCLUDING any ?token= it
-          # carries. Stripping the query used to be harmless because an
-          # unauthenticated GET / returned 200; measured on 2026-09-01,
-          # 0.1.1-rc.2 still answers 200 but 0.1.2-alpha.3 answers 401, so the
-          # old form would have failed this smoke the moment npm's latest moved
-          # to 0.1.2 -- reporting "web UI did not answer with 200" for what is
-          # actually an upstream auth change, not a patch problem. Asking for
-          # the printed URL is both future-proof and a stronger assertion: it
-          # proves an AUTHORIZED request renders.
-          #
-          # Matched with a bash regex on the buffered log, not 'grep | head':
-          # head exits on the first line, grep dies of SIGPIPE, and -o pipefail
-          # then fails a step that succeeded.
-          URL=""
-          for _ in $(seq 1 60); do
-            if ! kill -0 "$PID" 2>/dev/null; then break; fi
-            log="$(cat web.log 2>/dev/null || true)"
-            if [[ "$log" =~ (http://127\.0\.0\.1:[0-9]+[^[:space:]]*) ]]; then
-              URL="${BASH_REMATCH[1]}"
-              break
-            fi
-            sleep 1
-          done
-          if [ -z "$URL" ]; then
-            echo "FAIL: dsh web never reported a listen URL"
-            cat web.log
-            kill "$PID" 2>/dev/null || true
-            exit 1
-          fi
-          echo "dsh web listening on $URL"
-          # -L with a cookie jar, because 0.1.2-alpha.1 turned the launch URL
-          # into an auth HANDSHAKE rather than a page: the token is exchanged
-          # for a session cookie via "303 See Other -> /", so asking for the
-          # printed URL and demanding 200 fails on 303. Following the redirect
-          # while carrying the cookie is the only form that means the same
-          # thing on both sides of that change -- measured 2026-09-01:
-          #
-          #   dsh 0.1.1-rc.2     printed URL: 200        with -L +jar: 200
-          #   dsh 0.1.2-alpha.3  printed URL: 303        with -L +jar: 200
-          #
-          # It is also the assertion that matches reality: what a user needs is
-          # for the printed URL to END at a rendered page, redirects included.
-          CODE="$(curl -sS -L -c cookies.txt -o /dev/null -w '%{http_code}' \
-            --retry 5 --retry-delay 1 --retry-all-errors --max-time 25 "$URL" || true)"
-          kill "$PID" 2>/dev/null || true
-          wait "$PID" 2>/dev/null || true
-          echo "GET (following redirects) $URL -> $CODE"
-          cat web.log
-          [ "$CODE" = "200" ] \
-            || { echo "FAIL: the URL dsh printed did not end at 200 (got $CODE)"; exit 1; }
-          echo "boot smoke done"
-
-      # The canary's verdict must be readable from the run list without opening
-      # logs: which spec was requested, and which version it actually resolved to.
       - name: Summarize
         if: always()
         env:
@@ -235,5 +88,5 @@ jobs:
             echo
             echo "- requested spec: \`$DSH_SPEC\`"
             echo "- resolved dsh: **$resolved**"
-            echo "- patches applied + markers verified + boot smoke: ${{ job.status }}"
+            echo "- patch engine + manifest verify + arm64 probes: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"

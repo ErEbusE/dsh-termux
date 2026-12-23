@@ -577,61 +577,86 @@ for req in "lib/common.sh" "node/bin/node" "app/node_modules/@deepseek-ai/dsh/li
   fi
 done
 
-# --- Extract shared helpers first (single source of truth in lib/common.sh) --
-HAD_PREFIX=0
-HAD_COMMON=0
-[ -d "$PREFIX" ] && HAD_PREFIX=1
-if [ -f "$PREFIX/lib/common.sh" ]; then
-  HAD_COMMON=1
-  cp "$PREFIX/lib/common.sh" "$WORK_DIR/common.sh.bak"
-fi
-
-mkdir -p "$PREFIX"
-tar -xzf "$PKG" -C "$PREFIX" lib/common.sh
+# --- Extract shared helpers into temp dir (do not touch $PREFIX yet) ---------
+mkdir -p "$WORK_DIR/lib"
+tar -xzf "$PKG" -C "$WORK_DIR" lib/common.sh
 # shellcheck source=../lib/common.sh
-source "$PREFIX/lib/common.sh"
+source "$WORK_DIR/lib/common.sh"
 
 if ! ask_yes_no "Install dsh-termux into $(dsh_display_path "$PREFIX")?"; then
-  if [ "$HAD_COMMON" = "1" ]; then
-    cp "$WORK_DIR/common.sh.bak" "$PREFIX/lib/common.sh"
-  elif [ "$HAD_PREFIX" = "0" ]; then
-    rm -rf "${PREFIX:?}/lib"
-    rmdir "$PREFIX" 2>/dev/null || true
-  fi
   ui_info "Status" "Aborted by user."
   exit 1
 fi
 
-ui_step "Extract" "Unpacking runtime into $(dsh_display_path "$PREFIX") ..."
-sed 's|^\./||' "$TAR_LIST" | cut -d/ -f1 | sort -u \
-  | while read -r member; do
-      case "$member" in
-        ""|"."|".."|/*|../*|*/../*) continue ;;
-      esac
-      rm -rf "${PREFIX:?}/$member"
-    done
-tar -xzf "$PKG" -C "$PREFIX"
-ui_ok "Extracted" "$(dsh_display_path "$PREFIX")"
+PREFIX_PARENT="$(dirname "$PREFIX")"
+mkdir -p "$PREFIX_PARENT"
+STAGED_PREFIX="${PREFIX}.new.$$"
+BACKUP_PREFIX="${PREFIX}.old.$$"
+rm -rf "$STAGED_PREFIX" "$BACKUP_PREFIX"
+mkdir -p "$STAGED_PREFIX"
+
+ui_step "Extract" "Unpacking runtime into staging directory ..."
+if ! tar -xzf "$PKG" -C "$STAGED_PREFIX"; then
+  rm -rf "$STAGED_PREFIX"
+  ui_err "Extract" "Failed to unpack runtime tarball."
+  exit 1
+fi
+ui_ok "Extracted" "$(dsh_display_path "$STAGED_PREFIX")"
+
+STAGED_NODE_BIN="$STAGED_PREFIX/node/bin/node"
+STAGED_APP_DIR="$STAGED_PREFIX/app"
+STAGED_DSH_BIN="$STAGED_APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
+
+if [ ! -x "$STAGED_NODE_BIN" ]; then
+  rm -rf "$STAGED_PREFIX"
+  ui_err "Runtime" "Missing node binary in archive: node/bin/node"
+  exit 1
+fi
+if [ ! -f "$STAGED_DSH_BIN" ]; then
+  rm -rf "$STAGED_PREFIX"
+  ui_err "Runtime" "Missing dsh entry in archive: app/node_modules/@deepseek-ai/dsh/lib/bin.js"
+  exit 1
+fi
+
+# --- Configure direct-exec ELF interpreters before swapping into $PREFIX -----
+ui_step "Runtime" "Configuring glibc direct-exec & launcher..."
+if ! configure_glibc_node "$STAGED_NODE_BIN" >"$WORK_DIR/runtime.log" 2>&1; then
+  rm -rf "$STAGED_PREFIX"
+  ui_err "Runtime" "Failed to configure glibc Node for direct exec."
+  dump_log_on_error "$WORK_DIR/runtime.log"
+  exit 1
+fi
+if ! configure_glibc_app_binaries "$STAGED_APP_DIR" >"$WORK_DIR/app-elf.log" 2>&1; then
+  rm -rf "$STAGED_PREFIX"
+  ui_err "Runtime" "Failed to configure bundled glibc ELFs."
+  dump_log_on_error "$WORK_DIR/app-elf.log"
+  exit 1
+fi
+
+if [ -e "$PREFIX" ] || [ -L "$PREFIX" ]; then
+  if ! mv "$PREFIX" "$BACKUP_PREFIX"; then
+    rm -rf "$STAGED_PREFIX"
+    ui_err "Install" "Failed to back up existing $(dsh_display_path "$PREFIX")."
+    exit 1
+  fi
+fi
+if ! mv "$STAGED_PREFIX" "$PREFIX"; then
+  if [ -e "$BACKUP_PREFIX" ] || [ -L "$BACKUP_PREFIX" ]; then
+    mv "$BACKUP_PREFIX" "$PREFIX" 2>/dev/null || true
+  fi
+  rm -rf "$STAGED_PREFIX"
+  ui_err "Install" "Failed to swap runtime into $(dsh_display_path "$PREFIX") (rolled back)."
+  exit 1
+fi
+rm -rf "$BACKUP_PREFIX"
 
 NODE_BIN="$PREFIX/node/bin/node"
 APP_DIR="$PREFIX/app"
 DSH_BIN="$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
-[ -x "$NODE_BIN" ] || { ui_err "Runtime" "Missing node binary: $NODE_BIN"; exit 1; }
-[ -f "$DSH_BIN" ]  || { ui_err "Runtime" "Missing dsh entry: $DSH_BIN"; exit 1; }
-
-# --- Configure direct-exec ELF interpreters + launcher -----------------------
-ui_step "Runtime" "Configuring glibc direct-exec & launcher..."
-if ! configure_glibc_node "$NODE_BIN" >"$WORK_DIR/runtime.log" 2>&1; then
-  ui_err "Runtime" "Failed to configure glibc Node for direct exec."
-  dump_log_on_error "$WORK_DIR/runtime.log"
-  exit 1
-fi
-if ! configure_glibc_app_binaries "$APP_DIR" >"$WORK_DIR/app-elf.log" 2>&1; then
-  ui_err "Runtime" "Failed to configure bundled glibc ELFs."
-  dump_log_on_error "$WORK_DIR/app-elf.log"
-  exit 1
-fi
+# Re-source the newly installed common.sh so wrapper emission uses the bundled copy.
+# shellcheck source=../lib/common.sh
+source "$PREFIX/lib/common.sh"
 
 WRAPPER="$PREFIX/bin/dsh"
 write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$PREFIX/scripts/update.sh" "$BIN_DIR"

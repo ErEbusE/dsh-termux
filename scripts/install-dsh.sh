@@ -85,7 +85,7 @@ if [ -d node_modules/@deepseek-ai/dsh ]; then
   ui_info "Installed" "dsh already installed in $(dsh_display_path "$APP_DIR")"
   if ask_yes_no "Reinstall / update dsh (npm install $DSH_VERSION)?"; then
     ui_step "Install" "$DSH_VERSION (--ignore-scripts)"
-    run_glibc_node "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts
+    run_glibc_node "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts --no-audit --no-fund
     ui_ok "Installed" "$DSH_VERSION"
   else
     ui_info "Status" "Keeping existing install."
@@ -93,7 +93,7 @@ if [ -d node_modules/@deepseek-ai/dsh ]; then
 else
   if ask_yes_no "Install dsh now?"; then
     ui_step "Install" "$DSH_VERSION (--ignore-scripts)"
-    run_glibc_node "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts
+    run_glibc_node "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts --no-audit --no-fund
     ui_ok "Installed" "$DSH_VERSION"
   else
     ui_err "dsh" "dsh is required. Aborting."

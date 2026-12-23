@@ -36,8 +36,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/pre-release.yml'
-      - 'packaging/build-runtime.sh'
-      - 'packaging/package-runtime.sh'
+      - '.github/actions/build-and-package/**'
 
 permissions:
   contents: read
@@ -253,31 +252,15 @@ jobs:
           pnpm run release:pack --family dsh --out dist/npm
           pnpm run release:pack --family vendor --out dist/npm-vendor
 
-      - name: Build runtime (node + source dsh + patches)
+      - name: Build, probe, stage, verify, and smoke
         if: steps.gate.outputs.build == '1'
-        env:
-          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
-          DSH_SOURCE_TREE: ${{ github.workspace }}/upstream
-          DSH_NODE_VERSION: ${{ steps.id.outputs.node_ver }}
-        run: bash packaging/build-runtime.sh
-
-      - name: Stage pre-release artifacts
-        if: steps.gate.outputs.build == '1'
-        env:
-          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
-        run: bash packaging/package-runtime.sh stage --no-patchset
-
-      - name: Verify tarball structure
-        if: steps.gate.outputs.build == '1'
-        env:
-          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
-        run: bash packaging/package-runtime.sh verify
-
-      - name: Installer smoke test
-        if: steps.gate.outputs.build == '1'
-        env:
-          DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
-        run: bash packaging/package-runtime.sh smoke
+        uses: ./.github/actions/build-and-package
+        with:
+          runtime_dir: ${{ github.workspace }}/dsh-termux
+          node_version: ${{ steps.id.outputs.node_ver }}
+          source_tree: ${{ github.workspace }}/upstream
+          no_patchset: 'true'
+          run_probes: 'true'
 
       - name: Upload dry-run artifact
         if: steps.gate.outputs.build == '1' && steps.mode.outputs.publish != '1'

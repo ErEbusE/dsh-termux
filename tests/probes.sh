@@ -195,7 +195,7 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
   if (fs.existsSync(llBin)) {
     const rw = ["/dev/null", "/tmp", os.tmpdir(), tmpDir];
     const args = ["--ro", "/", ...rw.flatMap((r) => ["--rw", r]), "--", "/bin/sh", "-c", 'f="$TMPDIR/dsh-probe-$$"; echo ok > "$f" && rm -f "$f" && echo PASS'];
-    const out = execFileSync(llBin, args, { encoding: "utf8" }).trim();
+    const out = execFileSync(llBin, args, { encoding: "utf8", env: { ...process.env, TMPDIR: os.tmpdir() } }).trim();
     assert.equal(out, "PASS");
     console.log("OK [probe]: landlock-run allows $TMPDIR with os.tmpdir() grant");
 

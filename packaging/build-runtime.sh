@@ -76,16 +76,18 @@ echo "    arch        : $ARCH"
 
 # --- 1. Node ----------------------------------------------------------------
 fetch_node() {
-  local dl="$RUNTIME_DIR/cache"
-  mkdir -p "$dl"
-  echo "==> Downloading Node.js ${NODE_VERSION} (linux-arm64) ..."
-  curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${TARBALL}.tar.xz" \
-    -o "$dl/${TARBALL}.tar.xz"
-  rm -rf "${NODE_ROOT:?}" "${dl:?}/${TARBALL:?}"
-  mkdir -p "$NODE_ROOT"
-  tar -xJf "$dl/${TARBALL}.tar.xz" -C "$dl"
-  mv "$dl/${TARBALL}"/* "$NODE_ROOT/"
-  rm -rf "${dl:?}/${TARBALL:?}"
+  local dl staged="$RUNTIME_DIR/node.new.$$"
+  dl="$(mktemp -d "${TMPDIR:-$RUNTIME_DIR}/dsh-node-dl.XXXXXXXX")"
+  echo "==> Downloading & verifying Node.js ${NODE_VERSION} (linux-arm64) ..."
+  if ! dsh_download_and_verify_node "$NODE_VERSION" "$dl"; then
+    rm -rf "$dl"
+    exit 1
+  fi
+  if ! dsh_stage_and_swap_node "$dl" "$dl/${TARBALL}.tar.xz" "$NODE_VERSION" "$staged" "$NODE_ROOT" 1; then
+    rm -rf "$dl"
+    exit 1
+  fi
+  rm -rf "$dl"
 }
 
 installed_ver=""
@@ -177,10 +179,10 @@ stage_from_source() {
 if [ -n "$SOURCE_TREE" ]; then
   echo "==> Installing dsh FROM SOURCE ($SOURCE_TREE) ..."
   stage_from_source "$SOURCE_TREE" || exit 1
-  "$NODE_BIN" "$NPM_CLI" install --ignore-scripts
+  "$NODE_BIN" "$NPM_CLI" install --ignore-scripts --no-audit --no-fund
 else
   echo "==> Installing ${DSH_VERSION} (--ignore-scripts) ..."
-  "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts
+  "$NODE_BIN" "$NPM_CLI" install "$DSH_VERSION" --ignore-scripts --no-audit --no-fund
 fi
 
 # --- 3. Apply patches -------------------------------------------------------

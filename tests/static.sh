@@ -38,54 +38,31 @@ else
   echo "SKIP: shellcheck not installed (pass --require-shellcheck to enforce)"
 fi
 
-# 3. Patch-set static integrity (DSH_PATCH_SET <-> patches/*.patch)
+# 3. Node.js patch engine & v2.2.1 compat stub integrity
+for f in patches/apply.mjs patches/rules.mjs patches/compat-v2.patch; do
+  [ -f "$f" ] || { echo "FAIL: missing required patch engine file: $f" >&2; exit 1; }
+done
+if command -v node >/dev/null 2>&1; then
+  node --check patches/apply.mjs || { echo "FAIL: syntax error in patches/apply.mjs" >&2; exit 1; }
+  node --check patches/rules.mjs || { echo "FAIL: syntax error in patches/rules.mjs" >&2; exit 1; }
+  node patches/apply.mjs check-rules
+else
+  echo "FAIL: node is required to validate patches/apply.mjs and patches/rules.mjs" >&2
+  exit 1
+fi
 # shellcheck source=../lib/patches.sh
 source "$REPO/lib/patches.sh"
-rc=0
-declare -A seen=()
+[ "${#DSH_PATCH_SET[@]}" -ge 1 ] || { echo "FAIL: DSH_PATCH_SET compat stub must be non-empty for v2.2.1 self-upgrade" >&2; exit 1; }
 for entry in "${DSH_PATCH_SET[@]}"; do
-  IFS=: read -r file rel marker precondition extra <<<"$entry"
-  if [ -z "$file" ] || [ -z "$rel" ] || [ -z "$marker" ] || [ -n "$extra" ]; then
-    echo "FAIL: malformed DSH_PATCH_SET entry (want <patch>:<rel>:<marker>[:<precondition>]): $entry" >&2
-    rc=1; continue
-  fi
-  seen["$file"]=1
-  p="patches/$file"
-  if [ ! -f "$p" ]; then
-    echo "FAIL: $file is registered but missing from patches/" >&2
-    rc=1; continue
-  fi
-  if ! grep -qxF "+++ b/$rel" "$p"; then
-    echo "FAIL: $file does not patch '+++ b/$rel'" >&2
-    rc=1
-  fi
-  added="$(grep -E '^\+' "$p" || true)"
-  case "$added" in
-    *"$marker"*) ;;
-    *) echo "FAIL: $file never adds its registry marker '$marker'" >&2; rc=1 ;;
-  esac
-  if [ -n "$precondition" ]; then
-    removed="$(grep -E '^-' "$p" || true)"
-    case "$removed" in
-      *"$precondition"*)
-        echo "FAIL: $file removes its own precondition '$precondition' (applicability would flip)" >&2
-        rc=1 ;;
-    esac
-  fi
-  echo "  OK $file -> $rel (marker: $marker${precondition:+, when '$precondition'})"
+  p="patches/${entry%%:*}"
+  [ -f "$p" ] || { echo "FAIL: compat stub references missing file: $p" >&2; exit 1; }
 done
-for p in patches/*.patch; do
-  [ -e "$p" ] || continue
-  f="${p#patches/}"
-  [ -n "${seen[$f]:-}" ] || { echo "FAIL: $p is not registered in DSH_PATCH_SET" >&2; rc=1; }
-done
-[ "$rc" = 0 ] || exit 1
-echo "OK: DSH_PATCH_SET and patches/ agree (${#DSH_PATCH_SET[@]} patches)"
+echo "OK: Node.js patch engine & v2.2.1 compat stub valid"
 
 # 4. packaging/install.sh delegates to lib/common.sh (no duplicated helpers; --set-rpath trap guarded)
-grep -qF 'source "$PREFIX/lib/common.sh"' packaging/install.sh \
-  || { echo "FAIL: packaging/install.sh does not source lib/common.sh" >&2; exit 1; }
-grep -qF 'configure_glibc_node "$NODE_BIN"' packaging/install.sh \
+grep -qF 'source "$WORK_DIR/lib/common.sh"' packaging/install.sh \
+  || { echo "FAIL: packaging/install.sh does not source lib/common.sh from temp staging dir" >&2; exit 1; }
+grep -qF 'configure_glibc_node "$STAGED_NODE_BIN"' packaging/install.sh \
   || { echo "FAIL: packaging/install.sh does not call configure_glibc_node" >&2; exit 1; }
 grep -qF 'write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN"' packaging/install.sh \
   || { echo "FAIL: packaging/install.sh does not call write_dsh_wrapper" >&2; exit 1; }
@@ -182,9 +159,19 @@ echo "OK: updater help sentinels & flags"
 
 # 6. Patch-set packer members (packaging/build-patchset.sh --list)
 list_out="$(bash packaging/build-patchset.sh --list)"
-for m in lib/common.sh lib/patches.sh scripts/update.sh VERSION NODE_VERSION; do
+for m in lib/common.sh lib/patches.sh scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION; do
   grep -qx "$m" <<< "$list_out" || { echo "FAIL: $m missing from build-patchset.sh --list" >&2; exit 1; }
 done
-grep -q '^patches/.*\.patch$' <<< "$list_out" \
-  || { echo "FAIL: build-patchset.sh --list names no patches" >&2; exit 1; }
 echo "OK: packaging/build-patchset.sh --list members"
+
+# 7. GitHub Actions workflow & composite action YAML syntax
+python3 - <<'PY' || exit 1
+import glob, yaml
+files = sorted(glob.glob(".github/workflows/*.yml") + glob.glob(".github/actions/*/action.yml"))
+assert files, "no workflow/action YAML files found"
+for f in files:
+    with open(f, encoding="utf-8") as fh:
+        doc = yaml.safe_load(fh)
+    assert isinstance(doc, dict), f"unexpected YAML root in {f}"
+print(f"OK: GitHub Actions YAML valid ({len(files)} files)")
+PY

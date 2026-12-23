@@ -1,0 +1,2 @@
+# dsh-termux v3.0.0 compatibility placeholder for v2.2.1 validate_patch_set().
+# Actual patching is performed by patches/apply.mjs + patches/rules.mjs.

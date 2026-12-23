@@ -7,10 +7,10 @@
 ```text
 dsh-termux/
 ├─ assets/          README 矢量 Logo、终端演示 SVG 及生成脚本（generate.py）
-├─ lib/             共享 Shell 库（common.sh：CLI 视觉样式与公共助手；patches.sh：补丁注册与执行）
+├─ lib/             共享 Shell 库（common.sh：UI/ELF/Node SHA-256 校验与包装器；patches.sh：Node 补丁引擎薄封装）
 ├─ scripts/         Termux 安装、更新与 staging 脚本（setup.sh、update.sh、staging.sh 等）
 ├─ packaging/       Release 安装器与打包脚本（install.sh、build-runtime.sh、package-runtime.sh 等）
-├─ patches/         作用于 @deepseek-ai/* 编译产物的 Android 补丁
+├─ patches/         零依赖 Node.js 声明式补丁引擎（apply.mjs、rules.mjs、compat-v2.patch）
 ├─ tests/           轻量化测试套件（run.sh：static / unit / matrix / docs / probe）
 ├─ VERSION          项目 SemVer 版本号（发版 tag 为 v<VERSION>）
 ├─ DSH_VERSION      Release 默认内置的 @deepseek-ai/dsh npm spec
@@ -54,11 +54,11 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 
 | 工作流 | 触发时机 | 作用 |
 |---|---|---|
-| `verify.yml` | 每次 PR / push 到 `main` | 调用 `tests/run.sh` 执行 `static`、`unit`、`matrix`、`docs`（< 1 分钟） |
-| `patch-check.yml` | `patches/`、`lib/patches.sh`、`DSH_VERSION`、`NODE_VERSION` 变更、PR 修改 `VERSION` 或手动触发 | 完整 `npm install` + 打补丁 + 启动冒烟 |
-| `candidate-artifact.yml` | `lib/`、`scripts/`、`packaging/`、`patches/` 或版本文件变更 PR 及手动触发 | 构建候选产物并上传 Artifact（不发布） |
+| `verify.yml` | 每次 PR / push 到 `main` | 调用 `tests/run.sh` 执行 `static`、`unit`、`matrix`（Node 并发拉取）、`docs` |
+| `patch-check.yml` | `patches/`、`lib/patches.sh`、`tests/probes.sh`、`DSH_VERSION`、`NODE_VERSION` 变更或手动触发 | 在 `ubuntu-24.04-arm` 上完整 `npm install` + Node 补丁引擎 + `tests/run.sh probe` 真机级探针 |
+| `candidate-artifact.yml` | 手动触发（`workflow_dispatch`） | 复用 `.github/actions/build-and-package` 构建 arm64 候选产物并上传 14 天 Artifact（不发布） |
 | `update-release-assets.yml` | 手动触发（`workflow_dispatch`） | 将已验证的 `candidate-artifact` 产物在 GitHub 机房内原地覆盖到已有 Release（不新建发版、不改 Tag） |
-| `release.yml` | push 到 `release` 分支或手动触发 | 构建并发布正式 Release（Tag 为 `v<VERSION>`） |
+| `release.yml` | push 到 `release` 分支或手动触发 | 复用 `.github/actions/build-and-package` 发布正式 Release（支持 `prerelease=true` 发布官方 npm 预发布版且不影响 `releases/latest`） |
 | `pre-release.yml` | 手动触发（PR 变更时仅 dry-run） | 从上游源码构建预发布版（支持 `ref`、`tag`、`node_version`、`force`、`dry_run`；自动生成正文不读取 `RELEASE_NOTES.md`，缓存 pnpm store，`dry_run`/PR 上传 7 天 Artifact，发布时强制 `make_latest: false` 不影响 `releases/latest`） |
 
 ## 发版流程

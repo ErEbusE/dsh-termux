@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# patch-matrix.sh — verify that DSH_PATCH_SET applies, re-applies idempotently,
-# and reverses cleanly against published npm sub-package tarballs (seconds, no
-# full npm install, no touching any live runtime).
+# patch-matrix.sh — verify the Node.js patch engine (apply + verify + idempotent
+# re-apply + reverse to exact pristine SHA-256) against published npm sub-package
+# tarballs using parallel downloads (seconds, no full npm install).
 #
 # Usage:
-#   bash tests/patch-matrix.sh                        # npm latest + next + alpha dist-tags
-#   PATCH_MATRIX_VERSIONS="0.2.2-rc.5" bash ...       # explicit space-separated versions
-#   PATCH_MATRIX_PATCHES=<dir> bash ...               # alternate patches/ directory
+#   bash tests/patch-matrix.sh                            # npm latest + next + alpha
+#   PATCH_MATRIX_VERSIONS="0.2.2-rc.5" bash ...           # explicit space-separated versions
+#   PATCH_MATRIX_PATCHES=<dir> bash ...                   # alternate patches/ directory
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,139 +14,172 @@ cd "$REPO"
 
 fail() { echo "FAIL [patch-matrix]: $*" >&2; exit 1; }
 ok()   { echo "OK [patch-matrix]: $*"; }
-note() { echo "note [patch-matrix]: $*"; }
 
 # shellcheck source=../lib/patches.sh
 source "$REPO/lib/patches.sh"
 
 PATCHES_DIR="${PATCH_MATRIX_PATCHES:-$REPO/patches}"
 case "$PATCHES_DIR" in /*) ;; *) PATCHES_DIR="$REPO/${PATCHES_DIR#./}" ;; esac
-[ -d "$PATCHES_DIR" ] || fail "patches dir not found: $PATCHES_DIR"
+[ -f "$PATCHES_DIR/apply.mjs" ] || fail "patch engine not found: $PATCHES_DIR/apply.mjs"
 
-DL_TIMEOUT=40
+NODE_BIN="$(command -v node || true)"
+[ -n "$NODE_BIN" ] || fail "node is required to run patch-matrix.sh"
 
 # Keep temp trees inside the repo (Termux forbids system /tmp).
 WORK="$(mktemp -d "$REPO/.patch-matrix.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT INT TERM
 
-curl_registry() {
-  local url="$1" http tmp
-  tmp="$WORK/.resp.$BASHPID.json"
-  http="$(curl -s --retry 3 --retry-all-errors --max-time "$DL_TIMEOUT" -o "$tmp" -w '%{http_code}' "$url" || echo 000)"
-  case "$http" in
-    200) cat "$tmp"; rm -f "$tmp"; return 0 ;;
-    404) rm -f "$tmp"; return 22 ;;
-    *)   rm -f "$tmp"; return 1 ;;
-  esac
+"$NODE_BIN" - "$WORK" "$PATCHES_DIR" "${PATCH_MATRIX_VERSIONS:-}" <<'MJS'
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+
+const [work, patchesDir, explicitVersions] = process.argv.slice(2);
+const engine = path.join(patchesDir, "apply.mjs");
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha256 = (file) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+async function fetchWithRetry(url, { asJson = false, retries = 3, timeoutMs = 40000 } = {}) {
+  let lastErr;
+  for (let i = 0; i < retries; i++) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { signal: ac.signal });
+      if (res.status === 404) return null;
+      if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
+      return asJson ? await res.json() : Buffer.from(await res.arrayBuffer());
+    } catch (err) {
+      lastErr = err;
+      if (i + 1 < retries) await sleep(1000 * (i + 1));
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr;
 }
 
-# unpack_target <version> <pkg> <inner> <pkgdir>
-#   0  extracted
-#   22 package/version absent from registry
-#   23 file absent inside tarball (conditional entries skip; mandatory entries fail)
-unpack_target() {
-  local v="$1" pkg="$2" inner="$3" pkgdir="$4" esc url tgz
-  esc="$(printf '%s' "@deepseek-ai/$pkg" | sed 's#/#%2F#')"
-  url="$(curl_registry "https://registry.npmjs.org/$esc/$v" \
-    | python3 -c 'import json,sys
-try: print(json.load(sys.stdin)["dist"]["tarball"])
-except Exception: pass' 2>/dev/null)"
-  [ -n "$url" ] || return 22
-  mkdir -p "$pkgdir" || fail "cannot create $pkgdir"
-  tgz="$WORK/pkg.$BASHPID.tgz"
-  curl -sL --retry 3 --retry-all-errors --retry-delay 2 --max-time 180 "$url" -o "$tgz" \
-    || { rm -f "$tgz"; fail "failed downloading $pkg@$v"; }
-  gzip -t "$tgz" 2>/dev/null \
-    || { rm -f "$tgz"; fail "$pkg@$v: corrupt tarball (gzip check failed)"; }
-  tar tzf "$tgz" "package/$inner" >/dev/null 2>&1 \
-    || { rm -f "$tgz"; return 23; }
-  tar xzf "$tgz" -C "$pkgdir" --strip-components=1 "package/$inner" \
-    || { rm -f "$tgz"; fail "failed extracting $inner from $pkg@$v"; }
-  rm -f "$tgz"
-  [ -s "$pkgdir/$inner" ] || fail "$pkg@$v: extracted $inner is missing or empty"
+// Resolve target versions from explicit env or npm dist-tags (latest + next + alpha).
+const targets = [];
+const seen = new Set();
+if (explicitVersions.trim()) {
+  for (const v of explicitVersions.trim().split(/\s+/)) {
+    if (!seen.has(v)) {
+      seen.add(v);
+      targets.push({ version: v, source: "explicit" });
+    }
+  }
+} else {
+  const pkgMeta = await fetchWithRetry("https://registry.npmjs.org/@deepseek-ai%2Fdsh", { asJson: true });
+  const distTags = pkgMeta?.["dist-tags"] || {};
+  for (const tag of ["latest", "next", "alpha"]) {
+    const v = distTags[tag];
+    if (v && !seen.has(v)) {
+      seen.add(v);
+      targets.push({ version: v, source: `npm-${tag}` });
+    }
+  }
+}
+if (targets.length === 0) throw new Error("no target versions resolved");
+
+const rels = execFileSync(process.execPath, [engine, "list"], { encoding: "utf8" })
+  .trim()
+  .split(/\r?\n/)
+  .filter(Boolean);
+
+// Group required inner files by package name so each tarball downloads once per version.
+const byPkg = new Map();
+for (const rel of rels) {
+  const slash = rel.indexOf("/");
+  const pkg = rel.slice(0, slash);
+  const inner = rel.slice(slash + 1);
+  if (!byPkg.has(pkg)) byPkg.set(pkg, []);
+  byPkg.get(pkg).push({ rel, inner });
 }
 
-declare -a WANT=()
-if [ -n "${PATCH_MATRIX_VERSIONS:-}" ]; then
-  for v in $PATCH_MATRIX_VERSIONS; do WANT+=("explicit:$v"); done
-else
-  DIST_TAGS="$(curl_registry 'https://registry.npmjs.org/@deepseek-ai%2Fdsh' \
-    | python3 -c 'import json,sys
-try: print(" ".join(f"{k}={v}" for k,v in json.load(sys.stdin).get("dist-tags",{}).items()))
-except Exception: pass' 2>/dev/null)"
-  [ -n "$DIST_TAGS" ] || fail "cannot query @deepseek-ai/dsh dist-tags from npm registry"
-  for t in latest next alpha; do
-    v="$(sed -n "s/.*$t=\([^ ]*\).*/\1/p" <<< "$DIST_TAGS")"
-    [ -n "$v" ] && WANT+=("npm-$t:$v")
-  done
-fi
-[ "${#WANT[@]}" -gt 0 ] || fail "no target versions resolved"
+console.log(`=== patch-matrix (parallel · engine: ${path.basename(patchesDir)}/apply.mjs) · builds: ${targets.map((t) => t.version).join(" ")} · targets: ${rels.length} ===`);
 
-declare -a VERSIONS=()
-: > "$WORK/origins"
-for entry in "${WANT[@]}"; do
-  v="${entry#*:}"; seen=0
-  for x in "${VERSIONS[@]:-}"; do [ "$x" = "$v" ] && seen=1 && break; done
-  [ "$seen" = 1 ] || VERSIONS+=("$v")
-  printf '%s\n' "$entry" >> "$WORK/origins"
-done
+let failed = false;
+for (const { version, source } of targets) {
+  const w = path.join(work, version, "work");
+  const scopeDir = path.join(w, "node_modules", "@deepseek-ai");
+  fs.mkdirSync(scopeDir, { recursive: true });
+  console.log(`--- ${version} (source: ${source})`);
 
-echo "=== patch-matrix (patches: ${PATCHES_DIR#"$REPO"/}) · builds: ${VERSIONS[*]} · entries: ${#DSH_PATCH_SET[@]} ==="
+  // Fetch all sub-package tarballs for this version in parallel.
+  const pkgs = [...byPkg.entries()];
+  const fetched = await Promise.all(
+    pkgs.map(async ([pkg, items]) => {
+      const esc = encodeURIComponent(`@deepseek-ai/${pkg}`);
+      const meta = await fetchWithRetry(`https://registry.npmjs.org/${esc}/${version}`, { asJson: true });
+      const url = meta?.dist?.tarball;
+      if (!url) return { pkg, items, status: "absent" };
+      const buf = await fetchWithRetry(url, { timeoutMs: 120000 });
+      if (!buf) return { pkg, items, status: "absent" };
+      const tgz = path.join(work, `${version}-${pkg}.tgz`);
+      fs.writeFileSync(tgz, buf);
+      return { pkg, items, tgz, status: "ok" };
+    }),
+  );
 
-rc=0
-for v in "${VERSIONS[@]}"; do
-  line="$(grep -m1 -F ":$v" "$WORK/origins" 2>/dev/null || true)"
-  src="${line%:*}"; [ -n "$line" ] || src="unknown"
-  w="$WORK/$v/work"
-  mkdir -p "$w/node_modules/@deepseek-ai"
-  echo "--- $v (source: $src)"
+  for (const { pkg, items, tgz, status } of fetched) {
+    if (status !== "ok") {
+      console.log(`note [patch-matrix]: ${pkg}@${version} absent from registry`);
+      continue;
+    }
+    const pkgDir = path.join(scopeDir, pkg);
+    fs.mkdirSync(pkgDir, { recursive: true });
+    let listOut = "";
+    try {
+      listOut = execFileSync("tar", ["tzf", tgz], { encoding: "utf8" });
+    } catch {
+      fs.rmSync(tgz, { force: true });
+      throw new Error(`${pkg}@${version}: corrupt tarball`);
+    }
+    const entries = new Set(listOut.split(/\r?\n/).filter(Boolean));
+    for (const { inner } of items) {
+      const member = `package/${inner}`;
+      if (!entries.has(member)) {
+        console.log(`note [patch-matrix]: ${pkg}@${version} lacks ${inner}`);
+        continue;
+      }
+      execFileSync("tar", ["xzf", tgz, "-C", pkgDir, "--strip-components=1", member]);
+    }
+    fs.rmSync(tgz, { force: true });
+  }
 
-  # Deduplicate (pkg, inner) downloads per version
-  declare -A fetched=()
-  for entry in "${DSH_PATCH_SET[@]}"; do
-    IFS=: read -r _ rel _ _ <<<"$entry"
-    [ -z "${fetched[$rel]:-}" ] || continue
-    fetched["$rel"]=1
-    pkg="${rel%%/*}"; inner="${rel#*/}"
-    urc=0; unpack_target "$v" "$pkg" "$inner" "$w/node_modules/@deepseek-ai/$pkg" || urc=$?
-    case "$urc" in
-      0) ;;
-      22) note "$pkg@$v absent from registry" ;;
-      23) note "$pkg@$v lacks $inner" ;;
-      *)  fail "unexpected error fetching $pkg@$v (rc=$urc)" ;;
-    esac
-  done
-  unset fetched
+  // Record pristine SHA-256 of every extracted file.
+  const pristineHashes = new Map();
+  for (const rel of rels) {
+    const abs = path.join(scopeDir, rel);
+    if (fs.existsSync(abs)) pristineHashes.set(rel, sha256(abs));
+  }
 
-  if ! out="$(dsh_apply_patch_set "$w" "$PATCHES_DIR" 2>&1)"; then
-    printf '%s\n' "$out"
-    echo "FAIL [patch-matrix]: $v ($src): apply failed" >&2
-    rc=1; continue
-  fi
-  if strict_hits="$(grep -rnF 'HttpOnly; SameSite=Strict' "$w/node_modules/@deepseek-ai" 2>/dev/null)"; then
-    printf '%s\n' "$strict_hits" >&2
-    echo "FAIL [patch-matrix]: $v ($src): unpatched 'HttpOnly; SameSite=Strict' remains (silent conditional skip?)" >&2
-    rc=1; continue
-  fi
-  remote_lib="$w/node_modules/@deepseek-ai/dsh-client-remote-connection/lib/index.js"
-  if [ -f "$remote_lib" ] \
-    && ! grep -qF 'dsh-termux-remote-samesite-lax' "$remote_lib" \
-    && ! grep -qF 'dsh-termux-remote-sign-cookie-samesite-lax' "$remote_lib"; then
-    echo "FAIL [patch-matrix]: $v ($src): dsh-client-remote-connection present but no SameSite=Lax patch applied" >&2
-    rc=1; continue
-  fi
-  if ! out="$(dsh_apply_patch_set "$w" "$PATCHES_DIR" 2>&1)"; then
-    printf '%s\n' "$out"
-    echo "FAIL [patch-matrix]: $v ($src): idempotent re-apply failed" >&2
-    rc=1; continue
-  fi
-  if ! out="$(dsh_reverse_patch_set "$w" "$PATCHES_DIR" 2>&1)"; then
-    printf '%s\n' "$out"
-    echo "FAIL [patch-matrix]: $v ($src): reverse failed" >&2
-    rc=1; continue
-  fi
-  ok "$v ($src): apply + markers + idempotent re-apply + reverse clean"
-done
+  try {
+    execFileSync(process.execPath, [engine, "apply", w], { stdio: "pipe" });
+    execFileSync(process.execPath, [engine, "verify", w], { stdio: "pipe" });
+    // Second apply proves idempotency (restores pristine from manifest, re-applies cleanly).
+    execFileSync(process.execPath, [engine, "apply", w], { stdio: "pipe" });
+    execFileSync(process.execPath, [engine, "verify", w], { stdio: "pipe" });
+    // Reverse must restore every single file byte-for-byte to pristine SHA-256.
+    execFileSync(process.execPath, [engine, "reverse", w], { stdio: "pipe" });
+    for (const [rel, expectedSha] of pristineHashes) {
+      const actualSha = sha256(path.join(scopeDir, rel));
+      if (actualSha !== expectedSha) {
+        throw new Error(`reverse SHA-256 mismatch on ${rel}: got ${actualSha}, expected ${expectedSha}`);
+      }
+    }
+    console.log(`OK [patch-matrix]: ${version} (${source}): apply + verify + idempotent re-apply + exact reverse clean`);
+  } catch (err) {
+    console.error(err.stdout?.toString() || "");
+    console.error(err.stderr?.toString() || err.message);
+    console.error(`FAIL [patch-matrix]: ${version} (${source}) failed`);
+    failed = true;
+  }
+}
 
-[ "$rc" = 0 ] || fail "one or more builds failed patch-matrix"
-ok "all ${#VERSIONS[@]} build(s) x ${#DSH_PATCH_SET[@]} patch(es) passed"
+if (failed) process.exit(1);
+console.log(`OK [patch-matrix]: all ${targets.length} build(s) x ${rels.length} target(s) passed`);
+MJS

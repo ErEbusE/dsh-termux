@@ -57,9 +57,9 @@ dpkg -s glibc-repo >/dev/null 2>&1 || missing+=("glibc-repo")
 
 if [ ${#missing[@]} -gt 0 ]; then
   ui_warn "glibc" "Missing components: ${missing[*]}"
-  if ask_yes_no "Install them now (pkg install glibc-repo glibc glibc-runner)?"; then
+  if ask_yes_no "Install them now (pkg install glibc-repo && pkg install glibc glibc-runner)?"; then
     ui_step "Install" "glibc-repo · glibc · glibc-runner"
-    pkg install -y glibc-repo glibc glibc-runner
+    pkg install -y glibc-repo && pkg install -y glibc glibc-runner
   else
     ui_err "glibc" "glibc components are required. Aborting."
     exit 1
@@ -76,17 +76,20 @@ ui_ok "glibc" "glibc-runner ready ($(command -v grun))"
 # --- 4. Node.js ------------------------------------------------------------
 mkdir -p "$RUNTIME_DIR"
 fetch_node() {
-  local dl="$RUNTIME_DIR/cache"
-  mkdir -p "$dl"
-  ui_step "Download" "Node.js v${NODE_VERSION} -> $(dsh_display_path "$NODE_BIN")"
-  curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/${TARBALL}.tar.xz" \
-    -o "$dl/${TARBALL}.tar.xz"
-  ui_step "Extract" "Unpacking ${TARBALL}.tar.xz"
-  rm -rf "${NODE_ROOT:?}" "${dl:?}/${TARBALL:?}"
-  mkdir -p "$NODE_ROOT"
-  tar -xJf "$dl/${TARBALL}.tar.xz" -C "$dl"
-  mv "$dl/${TARBALL}"/* "$NODE_ROOT/"
-  rm -rf "${dl:?}/${TARBALL:?}"
+  local staged="$RUNTIME_DIR/node.new.$$"
+  ui_step "Download" "Node.js v${NODE_VERSION} (${DSH_NODE_MIRROR:-https://nodejs.org/dist})"
+  if ! dsh_download_and_verify_node "$NODE_VERSION" "$LOG_DIR" >"$LOG_DIR/node-dl.log" 2>&1; then
+    ui_err "Download" "Failed to download or verify Node.js v${NODE_VERSION}."
+    dump_log_on_error "$LOG_DIR/node-dl.log"
+    exit 1
+  fi
+  ui_ok "Verified" "${TARBALL}.tar.xz (SHA-256 OK)"
+  ui_step "Extract" "Staging & swapping Node.js v${NODE_VERSION} -> $(dsh_display_path "$NODE_ROOT")"
+  if ! dsh_stage_and_swap_node "$LOG_DIR" "$LOG_DIR/${TARBALL}.tar.xz" "$NODE_VERSION" "$staged" "$NODE_ROOT" 0 >"$LOG_DIR/node-swap.log" 2>&1; then
+    ui_err "Install" "Failed to stage or swap Node.js v${NODE_VERSION}."
+    dump_log_on_error "$LOG_DIR/node-swap.log"
+    exit 1
+  fi
   ui_ok "Installed" "Node.js v${NODE_VERSION} -> $(dsh_display_path "$NODE_ROOT")"
 }
 

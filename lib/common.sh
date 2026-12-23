@@ -373,12 +373,51 @@ run_glibc_node() {
 # and verifying the patched copy first means a bad patch can never replace a
 # working node.
 #
+# Shared copy -> patchelf --set-interpreter -> optional probe -> atomic mv.
+# ONLY --set-interpreter (never pass the rpath flag alongside it: segfaults arm64 Node).
+_dsh_patchelf_set_interpreter() {
+  local bin="$1" loader="$2" verify_exec="${3:-0}"
+  local current staged version=""
+  current="$(patchelf --print-interpreter "$bin" 2>/dev/null || true)"
+  if [ "$current" = "$loader" ]; then
+    echo "    ELF already configured for direct exec: $(basename "$bin")"
+    return 0
+  fi
+  staged="$bin.dsh-configure.$$"
+  rm -f "$staged"
+  echo "    Configuring $(basename "$bin") for direct exec (interpreter -> $loader) ..."
+  if ! cp "$bin" "$staged"; then
+    rm -f "$staged"
+    echo "!! patchelf helper: could not stage copy of $bin" >&2
+    return 1
+  fi
+  chmod +x "$staged"
+  if ! patchelf --set-interpreter "$loader" "$staged"; then
+    rm -f "$staged"
+    echo "!! patchelf helper: patchelf failed on $bin" >&2
+    return 1
+  fi
+  if [ "$verify_exec" = "1" ]; then
+    version="$(env -u LD_PRELOAD "$staged" --version 2>/dev/null || true)"
+    if [ -z "$version" ]; then
+      rm -f "$staged"
+      echo "!! patchelf helper: patched binary does not run: $bin" >&2
+      return 1
+    fi
+  fi
+  if ! mv -f "$staged" "$bin"; then
+    rm -f "$staged"
+    echo "!! patchelf helper: failed to replace $bin" >&2
+    return 1
+  fi
+  [ -n "$version" ] && echo "    Configured $(basename "$bin") for direct exec: $version"
+  return 0
+}
+
 #   configure_glibc_node <node_bin>
 configure_glibc_node() {
-  local node_bin="$1"
-  local prefix loader current staged version
+  local node_bin="$1" prefix loader
   prefix="$(glibc_prefix)"
-
   if [ ! -x "$node_bin" ]; then
     echo "!! configure_glibc_node: '$node_bin' is missing or not executable" >&2
     return 1
@@ -392,52 +431,16 @@ configure_glibc_node() {
     echo "!! configure_glibc_node: no glibc loader found in $prefix/lib" >&2
     return 1
   fi
-
-  current="$(patchelf --print-interpreter "$node_bin" 2>/dev/null || true)"
-  if [ "$current" = "$loader" ]; then
-    echo "    Node already configured for direct exec."
-    return 0
-  fi
-
-  staged="$node_bin.dsh-configure.$$"
-  rm -f "$staged"
-  echo "    Configuring Node for direct exec (interpreter -> $loader) ..."
-  if ! cp "$node_bin" "$staged"; then
-    rm -f "$staged"
-    echo "!! configure_glibc_node: could not stage a copy (disk space?); Node left unchanged" >&2
-    return 1
-  fi
-  chmod +x "$staged"
-  if ! patchelf --set-interpreter "$loader" "$staged"; then
-    rm -f "$staged"
-    echo "!! configure_glibc_node: patchelf failed; Node left unchanged" >&2
-    return 1
-  fi
-  # The patched COPY must prove it runs before it may replace a working node.
-  version="$(env -u LD_PRELOAD "$staged" --version 2>/dev/null || true)"
-  if [ -z "$version" ]; then
-    rm -f "$staged"
-    echo "!! configure_glibc_node: the patched Node does not run; Node left unchanged" >&2
-    return 1
-  fi
-  if ! mv -f "$staged" "$node_bin"; then
-    rm -f "$staged"
-    echo "!! configure_glibc_node: failed to replace $node_bin; Node left unchanged" >&2
-    return 1
-  fi
-  echo "    Node configured for direct exec: $version"
+  _dsh_patchelf_set_interpreter "$node_bin" "$loader" 1
 }
 
 # Point bundled glibc ELF executables inside app/node_modules (such as dsh
 # 0.2.3+'s @deepseek-ai/libreoffice-kit-linux-arm64-glibc/bin/dsoffice) at
-# Termux's glibc loader using the same copy -> patchelf -> atomic mv pattern as
-# configure_glibc_node. Static binaries (landlock-run, rg) have no interpreter
-# and are untouched; already-configured binaries short-circuit in milliseconds.
+# Termux's glibc loader using the same atomic pattern. Static binaries are untouched.
 #
 #   configure_glibc_app_binaries <app_dir>
 configure_glibc_app_binaries() {
-  local app_dir="$1"
-  local prefix loader bin current staged
+  local app_dir="$1" prefix loader bin current
   prefix="$(glibc_prefix)"
   command -v patchelf >/dev/null 2>&1 || return 0
   loader="$(ls "$prefix"/lib/ld-linux-*.so.* 2>/dev/null | head -1 || true)"
@@ -450,30 +453,192 @@ configure_glibc_app_binaries() {
     [ -f "$bin" ] || continue
     current="$(patchelf --print-interpreter "$bin" 2>/dev/null || true)"
     [ -n "$current" ] || continue
-    if [ "$current" = "$loader" ]; then
-      echo "    ELF already configured for direct exec: $(basename "$bin")"
-      continue
-    fi
-    staged="$bin.dsh-configure.$$"
-    rm -f "$staged"
-    echo "    Configuring $(basename "$bin") for direct exec (interpreter -> $loader) ..."
-    if ! cp "$bin" "$staged"; then
-      rm -f "$staged"
-      echo "!! configure_glibc_app_binaries: could not stage copy of $bin" >&2
-      return 1
-    fi
-    chmod +x "$staged"
-    if ! patchelf --set-interpreter "$loader" "$staged"; then
-      rm -f "$staged"
-      echo "!! configure_glibc_app_binaries: patchelf failed on $bin" >&2
-      return 1
-    fi
-    if ! mv -f "$staged" "$bin"; then
-      rm -f "$staged"
-      echo "!! configure_glibc_app_binaries: failed to replace $bin" >&2
-      return 1
-    fi
+    _dsh_patchelf_set_interpreter "$bin" "$loader" 0 || return 1
   done
+}
+
+# --- Node.js fetch, SHA-256 verification & atomic swap ----------------------
+
+dsh_sha256_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    echo "!! neither sha256sum nor shasum found in PATH" >&2
+    return 1
+  fi
+}
+
+dsh_extract_node_archive() {
+  local archive="$1" dest="$2"
+  mkdir -p "$dest"
+  case "$archive" in
+    *.tar.xz|*.txz)
+      if ! command -v xz >/dev/null 2>&1; then
+        echo "!! xz is required to extract .tar.xz (install with: pkg install xz-utils)" >&2
+        return 1
+      fi
+      tar -xJf "$archive" -C "$dest"
+      ;;
+    *.tar.gz|*.tgz)
+      tar -xzf "$archive" -C "$dest"
+      ;;
+    *)
+      tar -xf "$archive" -C "$dest"
+      ;;
+  esac
+}
+
+# Download node-v<ver>-linux-arm64.tar.xz and verify its SHA-256 against SHASUMS256.txt.
+dsh_download_and_verify_node() {
+  local target_ver="$1" work="$2"
+  local arch mirror tarball_name tarball shasums expected actual
+  arch="$(uname -m)"
+  if [ "$arch" != "aarch64" ] && [ "$arch" != "arm64" ]; then
+    echo "!! Only arm64/aarch64 devices are supported (detected: $arch)." >&2
+    return 1
+  fi
+
+  mirror="${DSH_NODE_MIRROR:-https://nodejs.org/dist}"
+  mirror="${mirror%/}"
+  tarball_name="node-v${target_ver}-linux-arm64.tar.xz"
+  tarball="$work/$tarball_name"
+  shasums="$work/SHASUMS256.txt"
+
+  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 \
+    -o "$tarball" "${mirror}/v${target_ver}/${tarball_name}"; then
+    echo "!! failed to download ${mirror}/v${target_ver}/${tarball_name}" >&2
+    return 1
+  fi
+  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 \
+    -o "$shasums" "${mirror}/v${target_ver}/SHASUMS256.txt"; then
+    echo "!! failed to download ${mirror}/v${target_ver}/SHASUMS256.txt" >&2
+    return 1
+  fi
+
+  expected="$(awk -v f="$tarball_name" '$2 == f || $2 == ("*" f) { print $1; exit }' "$shasums")"
+  if ! [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "!! SHASUMS256.txt missing valid SHA-256 entry for $tarball_name" >&2
+    return 1
+  fi
+  actual="$(dsh_sha256_file "$tarball")" || return 1
+  if [ "${actual,,}" != "${expected,,}" ]; then
+    echo "!! SHA-256 mismatch for $tarball_name" >&2
+    echo "   expected: $expected" >&2
+    echo "   actual  : $actual" >&2
+    return 1
+  fi
+  echo "    SHA-256 verified: $actual"
+}
+
+# Stage a Node.js archive/dir, optionally configure ELF interpreter, verify
+# version + npm-cli.js, and atomically swap into <target_node_root>.
+#   dsh_stage_and_swap_node <work> <src> <expected_ver> <staged> <node_root> [skip_configure=0]
+dsh_stage_and_swap_node() {
+  local work="$1" src="$2" expected_ver="$3" staged="$4" target_root="$5" skip_cfg="${6:-0}"
+  local extract_dir src_root actual_ver ver_err backup d
+  rm -rf "$staged"
+
+  if [ -d "$src" ]; then
+    if ! cp -R "$src" "$staged"; then
+      rm -rf "$staged"
+      echo "!! failed to stage Node.js directory from $src" >&2
+      return 1
+    fi
+  elif [ -f "$src" ]; then
+    extract_dir="$work/node-extract"
+    rm -rf "$extract_dir"
+    if ! dsh_extract_node_archive "$src" "$extract_dir"; then
+      rm -rf "$staged"
+      return 1
+    fi
+    src_root=""
+    if [ -x "$extract_dir/bin/node" ]; then
+      src_root="$extract_dir"
+    else
+      for d in "$extract_dir"/*; do
+        if [ -d "$d" ] && [ -x "$d/bin/node" ]; then
+          src_root="$d"
+          break
+        fi
+      done
+    fi
+    if [ -z "$src_root" ]; then
+      rm -rf "$staged"
+      echo "!! archive does not contain bin/node: $src" >&2
+      return 1
+    fi
+    if ! mv "$src_root" "$staged"; then
+      rm -rf "$staged"
+      echo "!! failed to move extracted Node.js into $staged" >&2
+      return 1
+    fi
+  else
+    echo "!! Node.js source not found: $src" >&2
+    return 1
+  fi
+
+  if [ ! -x "$staged/bin/node" ]; then
+    rm -rf "$staged"
+    echo "!! staged Node.js missing executable bin/node" >&2
+    return 1
+  fi
+  if [ ! -f "$staged/lib/node_modules/npm/bin/npm-cli.js" ]; then
+    rm -rf "$staged"
+    echo "!! staged Node.js missing bundled npm (lib/node_modules/npm/bin/npm-cli.js)" >&2
+    return 1
+  fi
+
+  if [ "$skip_cfg" != "1" ]; then
+    if ! configure_glibc_node "$staged/bin/node"; then
+      rm -rf "$staged"
+      return 1
+    fi
+  fi
+
+  actual_ver="$(run_glibc_node "$staged/bin/node" --version 2>/dev/null | tr -d 'v\r' || true)"
+  if [ -z "$actual_ver" ]; then
+    rm -rf "$staged"
+    echo "!! staged Node.js failed to report --version" >&2
+    return 1
+  fi
+  if ! ver_err="$(validate_node_version "$actual_ver")"; then
+    rm -rf "$staged"
+    echo "!! Refusing Node.js v${actual_ver}: does not meet requirement (${DSH_NODE_VERSION_REQ})." >&2
+    [ -n "$ver_err" ] && echo "$ver_err" >&2
+    return 1
+  fi
+  if [ -n "$expected_ver" ] && [ "$actual_ver" != "$expected_ver" ]; then
+    rm -rf "$staged"
+    echo "!! Staged Node.js version mismatch: got v${actual_ver}, expected v${expected_ver}" >&2
+    return 1
+  fi
+  if ! run_glibc_node "$staged/bin/node" -e 'process.exit(0)' >/dev/null 2>&1; then
+    rm -rf "$staged"
+    echo "!! Staged Node.js v${actual_ver} failed smoke test" >&2
+    return 1
+  fi
+
+  mkdir -p "$(dirname "$target_root")"
+  backup="${target_root}.old.$$"
+  rm -rf "$backup"
+  if [ -e "$target_root" ]; then
+    if ! mv "$target_root" "$backup"; then
+      rm -rf "$staged"
+      echo "!! failed to back up existing $target_root" >&2
+      return 1
+    fi
+  fi
+  if ! mv "$staged" "$target_root"; then
+    [ -e "$backup" ] && mv "$backup" "$target_root" 2>/dev/null || true
+    rm -rf "$staged"
+    echo "!! failed to swap staged Node.js into $target_root (rolled back)" >&2
+    return 1
+  fi
+  rm -rf "$backup"
+  echo "    Swapped Node.js -> v${actual_ver}"
 }
 
 # --- dsh wrapper ----------------------------------------------------------
@@ -603,6 +768,9 @@ export PATH="/data/data/com.termux/files/usr/glibc/bin:$PATH"
 # first, and dsh's native path opener reads it directly; point both at the
 # Android-intent opener beside this wrapper. An inherited $BROWSER always wins.
 DSH_WRAPPER_HEAD
+  if [ -n "${DSH_WRAPPER_DSH_HOME:-}" ]; then
+    printf 'export DSH_HOME="%s"\n' "$DSH_WRAPPER_DSH_HOME" >> "$wrapper"
+  fi
   printf 'if [ -z "${BROWSER:-}" ] && [ -x "%s" ]; then export BROWSER="%s"; fi\n\n' \
     "$opener" "$opener" >> "$wrapper"
   # Update shortcut (see the function header): only $1 is intercepted; every
@@ -620,6 +788,15 @@ if [ "\${1:-}" = "update" ]; then
 DSH_WRAPPER_UPDATE
     if [ -n "$bin_dir_arg" ]; then
       printf '    export DSH_BIN_DIR="%s"\n' "$bin_dir_arg" >> "$wrapper"
+    fi
+    if [ "${DSH_WRAPPER_SKIP_LAUNCHER_REWRITE:-0}" = "1" ]; then
+      printf '    export DSH_SKIP_LAUNCHER_REWRITE=1\n' >> "$wrapper"
+    fi
+    if [ -n "${DSH_WRAPPER_CMD_NAME:-}" ]; then
+      printf '    export DSH_CMD_NAME="%s"\n' "$DSH_WRAPPER_CMD_NAME" >> "$wrapper"
+    fi
+    if [ -n "${DSH_WRAPPER_WEB_PORT:-}" ]; then
+      printf '    export DSH_WEB_PORT="\${DSH_WEB_PORT:-%s}"\n' "$DSH_WRAPPER_WEB_PORT" >> "$wrapper"
     fi
     cat >> "$wrapper" << DSH_WRAPPER_UPDATE_EXEC
     exec bash "${updater}" "\$@"

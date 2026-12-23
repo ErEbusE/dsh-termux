@@ -18,7 +18,7 @@ PATCHES="$BASE_DIR/patches"
 
 ui_stage_header "Android Patches"
 ui_info "App dir" "$(dsh_display_path "$APP_DIR")"
-ui_info "Patch set" "${#DSH_PATCH_SET[@]} patches · project $(tr -d '[:space:]' < "$BASE_DIR/VERSION" 2>/dev/null || echo unknown)"
+ui_info "Patch set" "Node.js patch engine · project $(tr -d '[:space:]' < "$BASE_DIR/VERSION" 2>/dev/null || echo unknown)"
 
 if [ ! -d "$APP_DIR/node_modules" ]; then
   ui_err "Patches" "No node_modules found in $(dsh_display_path "$APP_DIR")."
@@ -31,7 +31,7 @@ mkdir -p "$LOG_ROOT"
 LOG_DIR="$(mktemp -d "$LOG_ROOT/dsh-apply-patches.XXXXXXXX")"
 trap 'rm -rf "$LOG_DIR"' EXIT
 
-if ask_yes_no "Apply the ${#DSH_PATCH_SET[@]} Android patches?"; then
+if ask_yes_no "Apply Android patches via the Node.js patch engine?"; then
   ui_step "Apply" "Applying Android patches"
   # dsh_apply_patch_set is idempotent and fails loudly on version drift or when
   # git apply skips a patch instead of applying it (see lib/patches.sh).

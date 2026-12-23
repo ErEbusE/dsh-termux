@@ -1,11 +1,8 @@
 name: verify
 
 # Fast, always-on verification driven by tests/run.sh (same entry point used
-# locally — zero duplicated inline bash in YAML). Runs on every PR and push to
-# main in under a minute without doing a full npm install.
-#
-# Full npm install + boot smoke lives in patch-check.yml (path-filtered).
-# If branch protection is enabled on main, require "verify / static".
+# locally — zero duplicated inline bash in YAML).
+# Branch protection on main requires job "verify / static" (do NOT rename).
 
 on:
   push:
@@ -26,14 +23,16 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
-      - name: Static checks (bash -n, ShellCheck, patch registry, script contracts)
+      - name: Static checks (bash -n, ShellCheck, patch engine, YAML, contracts)
         run: bash tests/run.sh static --require-shellcheck
 
-      - name: Unit tests (wrapper, opener, semver, support floor, patch helper)
+      - name: Unit tests (wrapper, opener, semver, floor, patch engine, downgrade guard)
         run: bash tests/run.sh unit
 
-      - name: Patch matrix (apply + idempotent re-apply + reverse against npm tarballs)
+      - name: Patch matrix (parallel npm latest/next/alpha apply + verify + reverse)
         run: bash tests/run.sh matrix
 
       - name: Docs links & anchors

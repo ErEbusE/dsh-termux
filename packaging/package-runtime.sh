@@ -82,25 +82,22 @@ if [ "$phase" = verify ]; then
   want=(
     node/bin/node
     app/node_modules/@deepseek-ai/dsh/lib/bin.js
+    app/.dsh-termux-patches/manifest.json
     install.sh
     lib/common.sh
     lib/patches.sh
     scripts/update.sh
+    patches/apply.mjs
+    patches/rules.mjs
+    patches/compat-v2.patch
     VERSION
     NODE_VERSION
   )
-  # shellcheck source=../lib/patches.sh
-  source "$REPO/lib/patches.sh"
-  for entry in "${DSH_PATCH_SET[@]}"; do
-    want+=("patches/${entry%%:*}")
-    IFS=: read -r _ rel _ precondition _ <<<"$entry"
-    target="app/node_modules/@deepseek-ai/$rel"
-    if [ -n "$precondition" ] && [ ! -f "$RT/$target" ]; then
-      echo "skip (conditional target absent): $rel"
-      continue
-    fi
-    want+=("$target")
-  done
+  # Ensure every file listed in the patch manifest is present in the tarball.
+  while IFS= read -r rel; do
+    [ -n "$rel" ] || continue
+    want+=("app/node_modules/@deepseek-ai/$rel")
+  done < <(python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1])).get("files", {}).keys()))' "$RT/app/.dsh-termux-patches/manifest.json")
 
   LIST="$(tar -tzf "$ARCHIVE")"
   miss=0

@@ -1,0 +1,86 @@
+name: build-and-package
+description: Build the arm64 runtime, optionally run on-host behavior probes, and stage/verify/smoke the release tarball.
+
+inputs:
+  runtime_dir:
+    description: Target directory for the built runtime
+    required: true
+  node_version:
+    description: Node.js version to bundle (linux-arm64)
+    required: true
+  dsh_version:
+    description: npm spec for @deepseek-ai/dsh (ignored when source_tree is set)
+    required: false
+    default: ''
+  source_tree:
+    description: Path to built+packed upstream checkout (optional)
+    required: false
+    default: ''
+  no_patchset:
+    description: Pass --no-patchset to package-runtime.sh stage
+    required: false
+    default: 'false'
+  run_probes:
+    description: Run tests/run.sh probe against the built runtime
+    required: false
+    default: 'true'
+
+outputs:
+  dsh_resolved:
+    description: Actual bundled @deepseek-ai/dsh version
+    value: ${{ steps.dshver.outputs.dsh_resolved }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build runtime (node + app + patches)
+      shell: bash
+      env:
+        DSH_RUNTIME_DIR: ${{ inputs.runtime_dir }}
+        DSH_NODE_VERSION: ${{ inputs.node_version }}
+        DSH_DSH_VERSION: ${{ inputs.dsh_version }}
+        DSH_SOURCE_TREE: ${{ inputs.source_tree }}
+      run: bash packaging/build-runtime.sh
+
+    - name: Resolve bundled dsh version
+      id: dshver
+      shell: bash
+      env:
+        RT: ${{ inputs.runtime_dir }}
+      run: |
+        set -euo pipefail
+        DSH_RESOLVED="$("$RT/node/bin/node" -p "require('$RT/app/node_modules/@deepseek-ai/dsh/package.json').version")"
+        echo "Bundled dsh: $DSH_RESOLVED"
+        echo "dsh_resolved=$DSH_RESOLVED" >> "$GITHUB_OUTPUT"
+
+    - name: Behavior probes
+      if: inputs.run_probes == 'true'
+      shell: bash
+      env:
+        RT: ${{ inputs.runtime_dir }}
+      run: bash tests/run.sh probe "$RT/app" "$RT/node/bin/node"
+
+    - name: Stage runtime artifacts
+      shell: bash
+      env:
+        DSH_RUNTIME_DIR: ${{ inputs.runtime_dir }}
+        NO_PATCHSET: ${{ inputs.no_patchset }}
+      run: |
+        set -euo pipefail
+        if [ "$NO_PATCHSET" = "true" ]; then
+          bash packaging/package-runtime.sh stage --no-patchset
+        else
+          bash packaging/package-runtime.sh stage
+        fi
+
+    - name: Verify tarball structure
+      shell: bash
+      env:
+        DSH_RUNTIME_DIR: ${{ inputs.runtime_dir }}
+      run: bash packaging/package-runtime.sh verify
+
+    - name: Installer smoke test
+      shell: bash
+      env:
+        DSH_RUNTIME_DIR: ${{ inputs.runtime_dir }}
+      run: bash packaging/package-runtime.sh smoke
