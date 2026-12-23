@@ -356,7 +356,7 @@ glibc_prefix() {
 #   run_glibc_node <node_bin> [args...]
 run_glibc_node() {
   local node_bin="$1"; shift
-  env -u LD_PRELOAD PATH="$(glibc_prefix)/bin:$PATH" "$node_bin" "$@"
+  env -u LD_PRELOAD PATH="$PATH:$(glibc_prefix)/bin" "$node_bin" "$@"
 }
 
 # Point the official Node binary's ELF interpreter at Termux's glibc loader so
@@ -713,8 +713,9 @@ DSH_OPENER
 # Why not grun: see configure_glibc_node. grun runs `ld.so <node>`, which makes
 # `process.execPath` the loader and breaks every dsh helper that re-spawns it —
 # the `dsh web` browser handoff most visibly — and it word-splits arguments.
-# This wrapper reproduces the only environment glibc-runner actually set up for
-# node: no bionic LD_PRELOAD, and its own bin dir first on PATH.
+# This wrapper reproduces the minimal environment glibc-runner provided for
+# node: no bionic LD_PRELOAD, Android TZ propagation, and glibc/bin appended as
+# fallback on PATH.
 #
 # Why the $BROWSER line: `process.platform` is "linux" under glibc Node, so the
 # `open` package that dsh hands `dsh web` URLs to prefers its own bundled
@@ -772,8 +773,21 @@ write_dsh_wrapper() {
 
 # Termux's bionic preload must not leak into a glibc process.
 unset LD_PRELOAD
-# glibc-runner put its own bin dir first; keep that so child tools match.
-export PATH="/data/data/com.termux/files/usr/glibc/bin:$PATH"
+# Keep Termux's bionic bin dir ahead of glibc/bin so userland tools like `date`
+# and `bash` use Android's tzdata/system integration; glibc binaries (node,
+# dsoffice) find glibc libs directly via their patched ELF interpreter.
+export PATH="$PATH:/data/data/com.termux/files/usr/glibc/bin"
+
+# Propagate Android's system timezone into $TZ when unset: glibc Node.js does
+# not read Android's persist.sys.timezone property on its own, so without $TZ
+# both Node's Intl/Date APIs and scheduled tasks default to UTC. An inherited
+# $TZ always wins.
+if [ -z "${TZ:-}" ]; then
+  _dsh_tz="$(getprop persist.sys.timezone 2>/dev/null || /system/bin/getprop persist.sys.timezone 2>/dev/null || true)"
+  _dsh_tz="${_dsh_tz%$'\r'}"
+  [ -n "$_dsh_tz" ] && export TZ="$_dsh_tz"
+  unset _dsh_tz
+fi
 
 # Termux browser handoff: Android has no freedesktop desktop, so the bundled
 # xdg-open that dsh's `open` dependency runs exits 3 with "no method available"

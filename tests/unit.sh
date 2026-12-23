@@ -33,6 +33,11 @@ if grep -q 'exec grun' "$WDIR/dsh"; then
   fail "wrapper still routes Node through grun"
 fi
 grep -qF 'unset LD_PRELOAD' "$WDIR/dsh" || fail "wrapper missing unset LD_PRELOAD"
+grep -qF 'export PATH="$PATH:/data/data/com.termux/files/usr/glibc/bin"' "$WDIR/dsh" \
+  || fail "wrapper should append glibc/bin to PATH"
+if grep -qF 'export PATH="/data/data/com.termux/files/usr/glibc/bin:$PATH"' "$WDIR/dsh"; then
+  fail "wrapper still prepends glibc/bin ahead of Termux bionic tools"
+fi
 grep -qF "export BROWSER=\"$opener\"" "$WDIR/dsh" || fail "wrapper missing BROWSER export"
 
 sed '$d' "$WDIR/dsh" > "$WDIR/head.sh"
@@ -41,6 +46,15 @@ picked="$(BROWSER='' probe_browser)"
 [ "$picked" = "$opener" ] || fail "BROWSER not pointed at opener (got '$picked')"
 kept="$(BROWSER=/usr/bin/firefox probe_browser)"
 [ "$kept" = "/usr/bin/firefox" ] || fail "inherited BROWSER overridden (got '$kept')"
+
+mkdir -p "$WDIR/tz-stub"
+printf '#!/bin/sh\necho "Asia/Shanghai"\n' > "$WDIR/tz-stub/getprop"
+chmod +x "$WDIR/tz-stub/getprop"
+probe_tz() { bash -c '. "$1"; printf %s "${TZ-}"' _ "$WDIR/head.sh"; }
+got_tz="$(TZ='' PATH="$WDIR/tz-stub:$PATH" probe_tz)"
+[ "$got_tz" = "Asia/Shanghai" ] || fail "TZ not propagated from getprop (got '$got_tz')"
+kept_tz="$(TZ='America/New_York' PATH="$WDIR/tz-stub:$PATH" probe_tz)"
+[ "$kept_tz" = "America/New_York" ] || fail "inherited TZ overridden (got '$kept_tz')"
 
 printf '%s\n' '#!/bin/sh' 'printf "%s\n" "$*"' > "$WDIR/fake-updater.sh"
 chmod +x "$WDIR/fake-updater.sh"

@@ -20,6 +20,7 @@
 | 7 | `dsh web` 找不到浏览器 | `process.platform === "linux"` 触发 freedesktop `xdg-open`，Android 无桌面环境 | 包装器将 `$BROWSER` 指向 `bin/dsh-open`（URL 走 `termux-open-url`，文件走 `termux-open`） | [lib/common.sh](lib/common.sh) |
 | 8 | 缺少独立更新入口 | Release 安装不含仓库目录 | 包装器拦截首参数 `dsh update` 转交内置 `scripts/update.sh` | [lib/common.sh](lib/common.sh) |
 | 9 | `dsh web` 交付卡片提示「此主机没有可用的桌面」，无法外部打开文件/文件夹 | 上游 `canOpenNativePath()` 在 Linux 仅认 `WSL`/`DISPLAY`/`WAYLAND_DISPLAY`，且缺少 `.desktop`/`gio` 关联与目录打开能力 | 在 Termux 下返回 3 项原生动作（`termux-open` 默认打开/应用选择器/分享），目录定位走 Android `DocumentsProvider`（`am start`） | `native-command-termux-desktop`、`open-in-app-termux-filemanager` |
+| 10 | `dsh web` 中 Agent 或侧边栏终端执行 `date` 及 Node `Date`/`Intl` 显示 UTC 而非设备本地时区 | 启动器曾将 `glibc/bin` 前置在 `PATH` 覆盖了 Termux bionic `date`（glibc 缺少 `localtime`/`zoneinfo`）；且 glibc Node 不读取 Android `persist.sys.timezone` | 将 `glibc/bin` 改为追加到 `PATH` 末尾，并在未设置 `$TZ` 时从 `getprop persist.sys.timezone` 注入 IANA 时区 | [lib/common.sh](lib/common.sh) |
 
 ---
 
@@ -83,6 +84,11 @@
 
 - `configure_glibc_node` 与 `configure_glibc_app_binaries` 共用 `_dsh_patchelf_set_interpreter` 将 ELF interpreter 指向 Termux glibc loader。
 - **两条铁律**：① **绝不同时传 `--set-rpath`**（实测会导致 arm64 Node 段错误）；② **绝不原地修改**，始终采用 `复制 → patchelf → 校验 → 原子 mv`。
+
+### Android 时区与 `PATH` 顺序（`bin/dsh` 与 `run_glibc_node`）
+
+- 将 `/data/data/com.termux/files/usr/glibc/bin` 从前置改为**追加**到 `PATH` 末尾，确保 `date`、`bash` 等用户态命令优先走 Termux bionic 版本（正确使用 Android tzdata 与系统集成），而 `node`、`dsoffice` 等 glibc ELF 已通过 patched interpreter 直接加载 glibc 库。
+- 当未显式设置 `$TZ` 时，启动器从 `getprop persist.sys.timezone`（回退 `/system/bin/getprop`）读取 IANA 时区并导出到 `TZ`（如 `Asia/Shanghai`），确保 glibc Node 的 `Date`/`Intl` 与定时任务和手机本地时区一致（外部显式传入的 `$TZ` 始终优先）。
 
 ### Android 浏览器交接（`bin/dsh-open`）
 
