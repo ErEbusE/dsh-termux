@@ -118,6 +118,8 @@ Then remove the `# dsh-termux` conditional `PATH` block from your shell RC file.
   ```
 - **`dsh web` doesn't open the browser?**
   Keep Termux in the foreground when launching, or open the printed URL manually (you can also pass `dsh web --no-open`).
+- **Opening files or folders externally from `dsh web` does nothing?**
+  Because `dsh web` runs inside backgrounded Termux, Android 10+ blocks background Activity launches unless Termux is granted the **"Display over other apps"** (`SYSTEM_ALERT_WINDOW`) permission in Android Settings.
 - **`npm` timeout or patch drift during `dsh update`?**
   On unstable mobile networks (`EIDLETIMEOUT` / `ETIMEDOUT`), retry with throttled sockets: `npm_config_maxsockets=6 dsh update -y`. If a patch fails to apply (version drift), upstream changed a patched file — please open an [issue](https://github.com/ErEbusE/dsh-termux/issues) or regenerate it per [PATCHES.md](PATCHES.md).
 - **Bundled Node.js reported as unsupported?**

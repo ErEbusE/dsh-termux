@@ -291,6 +291,120 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     console.log("OK [probe]: libreoffice-kit dsoffice executes directly on Termux");
   }
 }
+
+// Probe 6: dsh-native-command & dsh-host-open-in-app Termux desktop integration
+{
+  const ncFile = path.join(workDir, "node_modules/@deepseek-ai/dsh-native-command/lib/index.js");
+  if (fs.existsSync(ncFile)) {
+    const ncSrc = fs.readFileSync(ncFile, "utf8");
+    assert.match(ncSrc, /dsh-termux-native-command-desktop/, "missing native-command Termux desktop marker");
+    execFileSync(process.execPath, ["--check", ncFile], { stdio: "pipe" });
+    const nc = await import(pkgUrl("@deepseek-ai/dsh-native-command/lib/index.js"));
+    const calls = [];
+    const mockRun = async (command, args) => {
+      calls.push({ command, args });
+      return { stdout: "", stderr: "" };
+    };
+    const signal = new AbortController().signal;
+    const headlessEnv = {};
+    const termuxHome = "/data/data/com.termux/files/home";
+    const termuxEnv = { TERMUX_VERSION: "0.119.0", HOME: termuxHome };
+    const termuxInternals = { platform: "linux", osRelease: "6.1.0-android", env: termuxEnv, run: mockRun };
+
+    assert.equal(nc.canOpenNativePath({ platform: "linux", osRelease: "6.8.0-generic", env: headlessEnv }), false);
+    assert.equal(nc.canOpenNativePath(termuxInternals), true);
+
+    const apps = await nc.nativeFileApplications(`${termuxHome}/a.md`, signal, termuxInternals);
+    assert.equal(apps.length, 3, `expected 3 Termux file apps, got ${apps.length}`);
+    assert.equal(apps[0].id, "termux:open");
+    assert.equal(apps[0].default, true);
+    assert.equal(apps[1].id, "termux:chooser");
+    assert.equal(apps[2].id, "termux:share");
+    assert.equal(calls.length, 0, "nativeFileApplications should not invoke gio on Termux");
+
+    await nc.openNativeAssociatedPath(`${termuxHome}/a.md`, signal, termuxInternals);
+    assert.deepEqual(calls.pop(), { command: "termux-open", args: ["--view", `${termuxHome}/a.md`] });
+
+    await nc.openNativeFileApplication(`${termuxHome}/a.md`, "termux:open", signal, termuxInternals);
+    assert.deepEqual(calls.pop(), { command: "termux-open", args: ["--view", `${termuxHome}/a.md`] });
+
+    await nc.openNativeFileApplication(`${termuxHome}/a.md`, "termux:chooser", signal, termuxInternals);
+    assert.deepEqual(calls.pop(), { command: "termux-open", args: ["--view", "--chooser", `${termuxHome}/a.md`] });
+
+    await nc.openNativeFileApplication(`${termuxHome}/a.md`, "termux:share", signal, termuxInternals);
+    assert.deepEqual(calls.pop(), { command: "termux-open", args: ["--send", `${termuxHome}/a.md`] });
+
+    await assert.rejects(
+      () => nc.openNativeFileApplication(`${termuxHome}/a.md`, "bad:app", signal, termuxInternals),
+      /not registered/,
+    );
+
+    await nc.revealNativePath(`${termuxHome}/proj/中文 文件.md`, signal, termuxInternals);
+    assert.deepEqual(calls.pop(), {
+      command: "am",
+      args: [
+        "start",
+        "--user",
+        "0",
+        "-a",
+        "android.intent.action.VIEW",
+        "-d",
+        "content://com.termux.documents/document/%2Fdata%2Fdata%2Fcom.termux%2Ffiles%2Fhome%2Fproj",
+        "-t",
+        "vnd.android.document/directory",
+      ],
+    });
+
+    await nc.revealNativePath("/storage/emulated/0/Download/report.pdf", signal, termuxInternals);
+    assert.deepEqual(calls.pop(), {
+      command: "am",
+      args: [
+        "start",
+        "--user",
+        "0",
+        "-a",
+        "android.intent.action.VIEW",
+        "-d",
+        "content://com.android.externalstorage.documents/document/primary%3ADownload",
+        "-t",
+        "vnd.android.document/directory",
+      ],
+    });
+
+    const realDir = path.join(tmpDir, "termux-dir-probe");
+    fs.mkdirSync(realDir, { recursive: true });
+    const realDirResolved = fs.realpathSync(realDir);
+    const tmpReal = fs.realpathSync(tmpDir);
+    await nc.openNativePath(realDir, signal, {
+      platform: "linux",
+      osRelease: "6.1.0-android",
+      env: { TERMUX_VERSION: "0.119.0", HOME: tmpReal },
+      run: mockRun,
+    });
+    assert.deepEqual(calls.pop(), {
+      command: "am",
+      args: [
+        "start",
+        "--user",
+        "0",
+        "-a",
+        "android.intent.action.VIEW",
+        "-d",
+        `content://com.termux.documents/document/${encodeURIComponent(realDirResolved)}`,
+        "-t",
+        "vnd.android.document/directory",
+      ],
+    });
+
+    const oiaFile = path.join(workDir, "node_modules/@deepseek-ai/dsh-host-open-in-app/lib/index.js");
+    if (fs.existsSync(oiaFile)) {
+      const oiaSrc = fs.readFileSync(oiaFile, "utf8");
+      assert.match(oiaSrc, /dsh-termux-open-in-app-filemanager/, "missing host-open-in-app filemanager marker");
+      execFileSync(process.execPath, ["--check", oiaFile], { stdio: "pipe" });
+    }
+    console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, DocumentsProvider reveal)");
+  }
+}
 MJS
 
 # --- 2. dsh web boot smoke + SameSite=Lax cookie assertion ------------------

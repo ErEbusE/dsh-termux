@@ -19,10 +19,11 @@
 | 6 | 辅助子进程与 `dsoffice` 执行失败 / 参数被拆词 | `grun` 使 `process.execPath` 指向 `ld.so`；`0.2.3+` 新增动态 glibc ELF `dsoffice` | `patchelf --set-interpreter` 指向 Termux glibc loader 并直执 | [lib/common.sh](lib/common.sh) |
 | 7 | `dsh web` 找不到浏览器 | `process.platform === "linux"` 触发 freedesktop `xdg-open`，Android 无桌面环境 | 包装器将 `$BROWSER` 指向 `bin/dsh-open`（URL 走 `termux-open-url`，文件走 `termux-open`） | [lib/common.sh](lib/common.sh) |
 | 8 | 缺少独立更新入口 | Release 安装不含仓库目录 | 包装器拦截首参数 `dsh update` 转交内置 `scripts/update.sh` | [lib/common.sh](lib/common.sh) |
+| 9 | `dsh web` 交付卡片提示「此主机没有可用的桌面」，无法外部打开文件/文件夹 | 上游 `canOpenNativePath()` 在 Linux 仅认 `WSL`/`DISPLAY`/`WAYLAND_DISPLAY`，且缺少 `.desktop`/`gio` 关联与目录打开能力 | 在 Termux 下返回 3 项原生动作（`termux-open` 默认打开/应用选择器/分享），目录定位走 Android `DocumentsProvider`（`am start`） | `native-command-termux-desktop`、`open-in-app-termux-filemanager` |
 
 ---
 
-## Part I：声明式补丁规则（13 条）
+## Part I：声明式补丁规则（15 条）
 
 规则定义在 [patches/rules.mjs](patches/rules.mjs)，由 [patches/apply.mjs](patches/apply.mjs) 统一执行（[lib/patches.sh](lib/patches.sh) 仅作薄 Shell 封装）：
 
@@ -61,6 +62,16 @@
 ### 5. `dsh-terminal-bash` 默认 Shell
 
 - `terminal-bash-default-shell`：将 `DEFAULT_BASH_SHELL` 从 `"/bin/bash"` 改为 `"bash"`，通过 `PATH` 解析。
+
+### 6. Android / Termux 桌面文件与文件夹打开
+
+- `native-command-termux-desktop`（`dsh-native-command/lib/index.js`，条件应用）：仅当检测到 `TERMUX_VERSION` 或 `PREFIX` 含 `com.termux` 时启用（不影响普通无头 Linux）：
+  - `canOpenNativePath()` 返回 `true`，恢复交付卡片、文档预览与右键菜单中的外部打开入口。
+  - `queryFileApplications()` 直接返回 `termux:open`（`Android`，默认）、`termux:chooser`（`Android · Choose app`）、`termux:share`（`Android · Share`），避免调用不存在的 Linux `.desktop` / `gio mime`。
+  - `openNativeFileApplication()` / `openNativePathWithIntent()` 调用 `termux-open --view` / `--view --chooser` / `--send`。
+  - `revealNativePath()` 与目录打开通过 `am start` 拉起 `com.termux.documents`（Termux `$HOME` 下）或 `com.android.externalstorage.documents`（`/storage/emulated/0`、`/sdcard` 下）对应 `vnd.android.document/directory`；其余目录或 `am` 失败时回退 `termux-open`。
+- `open-in-app-termux-filemanager`（`dsh-host-open-in-app/lib/index.js`，条件应用）：在 Termux 下将工作区 `filemanager`（`xdg-open`）启动路由到 `runShellOpen()` → `openNativePath()`，使目录打开同样走 `DocumentsProvider`。
+- **Android 10+ 权限前提**：`dsh web` 运行在后台 Termux 进程中，用户从浏览器点击外部打开时需在系统设置中授予 Termux「显示在其他应用上层（悬浮窗）」（`SYSTEM_ALERT_WINDOW`）权限，否则系统会拦截后台拉起外部 App。
 
 ---
 
