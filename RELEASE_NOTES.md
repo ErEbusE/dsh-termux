@@ -20,9 +20,13 @@
 - **文档、资源与 CI 改进**：
   - 修复 README Logo SVG 在部分字体下截断 `zero root` 的问题（`viewBox` 扩至 `540x104`），同步更新双语 README 与演示 SVG。
   - `release.yml` 与 `pre-release.yml` 显式绑定 `target_commitish` 并开启 `fail_on_unmatched_files: true`；修正 `dsh_floor_refusal` 与 `packaging/build-patchset.sh` 中过时的 `-p` / `--self` 说明。
-- 内置 `@deepseek-ai/dsh` 维持 `0.3.0-rc.4`，内置 Node.js 维持 LTS `24.23.0`。
+- **`dsh 0.4.0-alpha.1` 兼容性核查与只读迁移提示**：
+  - 已拉取并审计上游 `dsh-v0.4.0-alpha.1`（`e018ed8b99`）源码：全部 19 个补丁位点与前提条件无漂移，未发现新增硬链接、`SameSite=Strict`、`Sec-Fetch-Site`、`/bin/bash`、`/tmp/` 或 glibc ELF 兼容破坏，Node `engines` 与 `pre-release.yml` 源码打包流程保持兼容。
+  - 在 `lib/common.sh` 新增只读检测 `dsh_warn_v04_migrations` 并接入 `scripts/update.sh`：升级到 `>= 0.4.0-alpha.1` 时检测未升至 v3 的 `storages/{workspace,schedule}.json` 以及 `cordis.patch.yml` / `cordis.yml` 中旧版 `auxiliary-model` 相关配置字段（`timeline-experimental`、`translator`/`cot-translation`、`session-title-llm`），仅提示不自动修改用户文件。
+- 内置 `@deepseek-ai/dsh` 维持 `0.3.0-rc.4`（npm 暂未发布 `0.4.0-alpha.1`），内置 Node.js 维持 LTS `24.23.0`。
 
 ### 升级注意
 
 - **Node.js `26.x < 26.15.1` 用户**：受 CVE-2026-143945 影响，请执行 `dsh update node -y`（或 `-v 26.15.1`）升级后重启正在运行的 `dsh web`；使用内置 LTS `24.23.0` 的用户不受影响。
+- **升级或尝鲜 `dsh 0.4.0-alpha.1+`**：首次启动会将 `<DSH_HOME>/storages/workspace.json` 与 `schedule.json` 升级至 v3 并写入 `environment/change` 会话事件（旧版 `0.3.x` 会以 `version-mismatch` 拒绝加载）；如需回退请在首次启动前备份这两个文件。若配置了旧版 `timeline-experimental`、`translator`/`cot-translation` 或 `session-title-llm` 模型/推理字段，请按提示迁移至 `auxiliary-model-*` 与 `provider: llm`（参考上游 `docs/upgrade-guide/v0.4.0-alpha.1/auxiliary-models`）。
 - **从 `v2.1.x` 通过 `dsh update patches` 升级**：因旧版 `update.sh` 存在原地覆写缺陷，本次升级完成提示后末尾仍可能出现一次无害的语法报错（升级本身已完成；也可改用 `dsh update` 更新）。升级至本版本（或从 `v2.2.0` 升级）后该问题彻底消除。

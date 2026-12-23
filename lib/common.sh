@@ -865,6 +865,81 @@ dsh_warn_removed_agent_loop_agents() {
   return 0
 }
 
+# dsh_warn_v04_migrations <target-version> [dsh-home]
+# Upstream dsh 0.4.0-alpha.1 introduced two breaking local-state changes:
+#   1. <DSH_HOME>/storages/workspace.json and schedule.json upgrade from v2 to
+#      v3 on first launch (and sessions record `environment/change`), which
+#      earlier 0.3.x builds reject with `version-mismatch`.
+#   2. Legacy auxiliary-model fields in cordis.patch.yml / cordis.yml prevent
+#      timeline-experimental, translator/cot-translation, and session-title-llm
+#      from starting until migrated to `auxiliary-model-*` / `provider: llm`.
+# Inspects user files read-only; always returns 0.
+dsh_warn_v04_migrations() {
+  local ver="${1:-}" dsh_home="${2:-${DSH_HOME:-$HOME/.dsh}}"
+  local rc=0 f
+  local -a storage_hits=() aux_hits=()
+  dsh_version_cmp "$ver" "0.4.0-alpha.1" || rc=$?
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || return 0
+  [ -d "$dsh_home" ] || return 0
+
+  for f in \
+    "$dsh_home/storages/workspace.json" \
+    "$dsh_home/storages/schedule.json"; do
+    [ -f "$f" ] || continue
+    if ! grep -Eq '"version"[[:space:]]*:[[:space:]]*3([^0-9]|$)' "$f"; then
+      storage_hits+=("$f")
+    fi
+  done
+
+  for f in \
+    "$dsh_home/cordis.patch.yml" \
+    "$dsh_home"/profiles/*/cordis.patch.yml \
+    "$dsh_home"/profiles/*/cordis.yml; do
+    [ -f "$f" ] || continue
+    if awk '
+      /^- / || /^[[:space:]]*-[[:space:]]+(id|name):/ { plugin = "" }
+      /^[[:space:]]*(-[[:space:]]+)?id:[[:space:]]*["'\'']?timeline-experimental["'\'']?([[:space:]]*(#.*)?)?$/ { plugin = "timeline" }
+      /^[[:space:]]*(-[[:space:]]+)?name:[[:space:]]*["'\'']?@deepseek-ai\/dsh-timeline["'\'']?([[:space:]]*(#.*)?)?$/ { plugin = "timeline" }
+      /^[[:space:]]*(-[[:space:]]+)?id:[[:space:]]*["'\'']?(translator|cot-translation)["'\'']?([[:space:]]*(#.*)?)?$/ { plugin = "translator" }
+      /^[[:space:]]*(-[[:space:]]+)?name:[[:space:]]*["'\'']?@deepseek-ai\/dsh-experimental-(translator|client-ui-cot-translation)["'\'']?([[:space:]]*(#.*)?)?$/ { plugin = "translator" }
+      /^[[:space:]]*(-[[:space:]]+)?id:[[:space:]]*["'\'']?session-title-llm["'\'']?([[:space:]]*(#.*)?)?$/ { plugin = "title" }
+      /^[[:space:]]*(-[[:space:]]+)?name:[[:space:]]*["'\'']?@deepseek-ai\/dsh-session-title-(llm|first-prompt-llm|all-prompts-llm)["'\'']?([[:space:]]*(#.*)?)?$/ { plugin = "title" }
+      plugin == "timeline" && /^[[:space:]]+reportReasoningEffort:[[:space:]]*($|[^[:space:]])/ { found = 1; exit 0 }
+      plugin == "translator" && /^[[:space:]]+provider:[[:space:]]*["'\'']?(deepseek-account|deepseek-official)["'\'']?([[:space:]]*(#.*)?)?$/ { found = 1; exit 0 }
+      plugin == "translator" && /^[[:space:]]+(deepseekTimeoutMs|deepseekMaxOutputTokens):[[:space:]]*($|[^[:space:]])/ { found = 1; exit 0 }
+      plugin == "title" && /^[[:space:]]+(provider|model):[[:space:]]*($|[^[:space:]])/ { found = 1; exit 0 }
+      END { exit(found ? 0 : 1) }
+    ' "$f"; then
+      aux_hits+=("$f")
+    fi
+  done
+
+  if [ "${#storage_hits[@]}" -gt 0 ]; then
+    echo
+    echo "WARNING: dsh ${ver} upgrades workspace and schedule stores to version 3 on first launch"
+    echo "         (and writes 'environment/change' session events). Earlier 0.3.x builds reject"
+    echo "         v3 stores with 'version-mismatch' and cannot roll back without backups."
+    echo "         Detected pre-v3 storage files (not modified automatically):"
+    for f in "${storage_hits[@]}"; do
+      echo "           - $f"
+    done
+    echo "         Tip: back up these files before starting dsh ${ver} if you may roll back to 0.3.x."
+  fi
+
+  if [ "${#aux_hits[@]}" -gt 0 ]; then
+    echo
+    echo "WARNING: dsh ${ver} replaced legacy auxiliary model config fields; leaving them in"
+    echo "         place can prevent timeline, translation, or session-title plugins from starting."
+    echo "         Detected legacy fields in (not modified automatically):"
+    for f in "${aux_hits[@]}"; do
+      echo "           - $f"
+    done
+    echo "         Fix: migrate to auxiliary-model-* rows (provider: llm, llmTimeoutMs,"
+    echo "              llmMaxOutputTokens); see docs/upgrade-guide/v0.4.0-alpha.1/auxiliary-models."
+  fi
+  return 0
+}
+
 # --- Shell PATH helpers ------------------------------------------------------
 # Shared by packaging/install.sh and scripts/wire-launcher.sh so both install
 # paths emit the exact same runtime-conditional PATH guard (never an

@@ -1054,7 +1054,7 @@ cmd_dsh() {
   ui_header "Updater"
   require_runtime
 
-  local work node_ver old_node_ver target_node_ver staged proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary mig_warn
+  local work node_ver old_node_ver target_node_ver staged proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary mig_warn mig_warn_v04
   make_work_dir work "dsh"
 
   if ! run_with_spinner "Checking glibc Node..." "$work/node.log" configure_glibc_node "$NODE_BIN"; then
@@ -1200,6 +1200,11 @@ cmd_dsh() {
   if [ -n "$mig_warn" ]; then
     ui_warn "Migration" "legacy agent-loop 'agents:' detected (not modified)"
     dump_warn_text "$mig_warn"
+  fi
+  mig_warn_v04="$(dsh_warn_v04_migrations "$target_ver" "${DSH_HOME:-$HOME/.dsh}" 2>&1 || true)"
+  if [ -n "$mig_warn_v04" ]; then
+    ui_warn "Migration" "dsh 0.4.0+ storage/config migration notices (not modified)"
+    dump_warn_text "$mig_warn_v04"
   fi
 
   print_completion "$proj_ver" "dsh ${current_ver} -> ${new_ver}" \

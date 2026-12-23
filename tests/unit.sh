@@ -370,6 +370,134 @@ out_clean="$(dsh_warn_removed_agent_loop_agents "0.3.0-alpha.1" "$MIG_HOME")"
 [ -z "$out_clean" ] || fail "false-positive migration warning after removing agent-loop agents: $out_clean"
 echo "OK: dsh_warn_removed_agent_loop_agents ([0.3.0-alpha.1, 0.3.0-rc.2) read-only detector, zero false positives)"
 
+# --- 8b. Read-only >= 0.4.0-alpha.1 migration warnings -----------------------
+V04_HOME="$TMP/v04-dsh-home"
+mkdir -p "$V04_HOME/storages" "$V04_HOME/profiles/web"
+V04_WS="$V04_HOME/storages/workspace.json"
+V04_SCH="$V04_HOME/storages/schedule.json"
+V04_CFG="$V04_HOME/profiles/web/cordis.patch.yml"
+V04_CLEAN="$V04_HOME/profiles/clean/cordis.patch.yml"
+mkdir -p "$(dirname "$V04_CLEAN")"
+
+printf '{"version":2,"workspaces":[]}\n' > "$V04_WS"
+printf '{\n  "version": 2,\n  "tasks": []\n}\n' > "$V04_SCH"
+cat > "$V04_CFG" <<'YAML'
+- id: other-plugin
+  name: "@deepseek-ai/dsh-other"
+  config:
+    provider: deepseek-official
+    model: foo
+    reportReasoningEffort: low
+    deepseekTimeoutMs: 1000
+YAML
+
+# Version boundary: 0.3.x must stay silent
+[ -z "$(dsh_warn_v04_migrations "0.3.0-rc.4" "$V04_HOME")" ] || fail "unexpected v0.4 warning for 0.3.0-rc.4"
+[ -z "$(dsh_warn_v04_migrations "0.3.0-rc.5" "$V04_HOME")" ] || fail "unexpected v0.4 warning for 0.3.0-rc.5"
+
+# Storage v2 warns for both workspace.json and schedule.json on 0.4.0-alpha.1 and 0.4.0
+ws_ck_before="$(cksum < "$V04_WS")"
+sch_ck_before="$(cksum < "$V04_SCH")"
+cfg_ck_before="$(cksum < "$V04_CFG")"
+for v04_ver in "0.4.0-alpha.1" "0.4.0"; do
+  v04_out="$(dsh_warn_v04_migrations "$v04_ver" "$V04_HOME")"
+  grep -qF "$V04_WS" <<< "$v04_out" || fail "missing workspace.json v3 warning for $v04_ver: $v04_out"
+  grep -qF "$V04_SCH" <<< "$v04_out" || fail "missing schedule.json v3 warning for $v04_ver: $v04_out"
+  if grep -qF "$V04_CFG" <<< "$v04_out"; then
+    fail "false-positive auxiliary-model warning on unrelated plugin for $v04_ver: $v04_out"
+  fi
+done
+[ "$ws_ck_before" = "$(cksum < "$V04_WS")" ] || fail "dsh_warn_v04_migrations modified $V04_WS!"
+[ "$sch_ck_before" = "$(cksum < "$V04_SCH")" ] || fail "dsh_warn_v04_migrations modified $V04_SCH!"
+[ "$cfg_ck_before" = "$(cksum < "$V04_CFG")" ] || fail "dsh_warn_v04_migrations modified $V04_CFG!"
+
+# Migrated v3 stores + migrated auxiliary-model configs stay completely silent
+printf '{"version": 3,"workspaces":[],"environments":[]}\n' > "$V04_WS"
+printf '{"version": 3,"tasks":[]}\n' > "$V04_SCH"
+cat > "$V04_CLEAN" <<'YAML'
+- id: auxiliary-model-session-title
+  config:
+    model: primary
+- id: translator
+  config:
+    provider: llm
+    llmTimeoutMs: 5000
+YAML
+v04_silent="$(dsh_warn_v04_migrations "0.4.0-alpha.1" "$V04_HOME")"
+[ -z "$v04_silent" ] || fail "unexpected v0.4 warning on migrated v3 stores/configs: $v04_silent"
+
+# Every legacy auxiliary-model shape triggers a warning while staying read-only
+for case_name in timeline_effort translator_account cot_official translator_timeout title_model timeline_indented; do
+  case "$case_name" in
+    timeline_effort)
+      cat > "$V04_CFG" <<'YAML'
+- id: timeline-experimental
+  config:
+    reportReasoningEffort: low
+YAML
+      ;;
+    translator_account)
+      cat > "$V04_CFG" <<'YAML'
+- id: translator
+  config:
+    provider: deepseek-account
+YAML
+      ;;
+    cot_official)
+      cat > "$V04_CFG" <<'YAML'
+- id: cot-translation
+  config:
+    provider: "deepseek-official"
+YAML
+      ;;
+    translator_timeout)
+      cat > "$V04_CFG" <<'YAML'
+- id: translator
+  config:
+    deepseekTimeoutMs: 5000
+YAML
+      ;;
+    title_model)
+      cat > "$V04_CFG" <<'YAML'
+- id: session-title-llm
+  config:
+    model: deepseek-flash
+YAML
+      ;;
+    timeline_indented)
+      cat > "$V04_CFG" <<'YAML'
+plugins:
+  - id: timeline-experimental
+    config:
+      reportReasoningEffort: medium
+  - id: other-plugin
+    config:
+      provider: deepseek-official
+YAML
+      ;;
+  esac
+  before_case_ck="$(cksum < "$V04_CFG")"
+  case_out="$(dsh_warn_v04_migrations "0.4.0-alpha.1" "$V04_HOME")"
+  grep -qF "$V04_CFG" <<< "$case_out" || fail "v0.4 aux warning missed case '$case_name': $case_out"
+  [ "$before_case_ck" = "$(cksum < "$V04_CFG")" ] || fail "dsh_warn_v04_migrations modified $V04_CFG on case '$case_name'!"
+done
+
+# Non-target plugin after indented timeline item must not false-positive
+cat > "$V04_CFG" <<'YAML'
+plugins:
+  - id: timeline-experimental
+    config: {}
+  - id: other-plugin
+    config:
+      reportReasoningEffort: low
+      provider: deepseek-official
+      model: foo
+      deepseekTimeoutMs: 1000
+YAML
+[ -z "$(dsh_warn_v04_migrations "0.4.0-alpha.1" "$V04_HOME")" ] \
+  || fail "false-positive v0.4 warning on plugin following timeline-experimental"
+echo "OK: dsh_warn_v04_migrations (>= 0.4.0-alpha.1 read-only detector, zero false positives)"
+
 # --- 9. Conditional shell PATH injection (dsh_ensure_path_in_rc) -------------
 P_HOME="$TMP/path-home"
 P_BIN="$P_HOME/.local/bin"
