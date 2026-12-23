@@ -334,6 +334,30 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     await nc.openNativeFileApplication(`${termuxHome}/a.md`, "termux:share", signal, termuxInternals);
     assert.deepEqual(calls.pop(), { command: "termux-open", args: ["--send", `${termuxHome}/a.md`] });
 
+    await nc.openNativeTextFile(`${termuxHome}/.dsh/cordis.patch.yml`, signal, termuxInternals);
+    assert.deepEqual(calls.pop(), {
+      command: "termux-open",
+      args: ["--view", "--content-type", "text/plain", `${termuxHome}/.dsh/cordis.patch.yml`],
+    });
+
+    await nc.openNativeAssociatedPath(`${termuxHome}/app.ts`, signal, termuxInternals);
+    assert.deepEqual(calls.pop(), {
+      command: "termux-open",
+      args: ["--view", "--content-type", "text/plain", `${termuxHome}/app.ts`],
+    });
+
+    await nc.openNativeFileApplication(`${termuxHome}/cordis.patch.yml`, "termux:chooser", signal, termuxInternals);
+    assert.deepEqual(calls.pop(), {
+      command: "termux-open",
+      args: ["--view", "--chooser", "--content-type", "text/plain", `${termuxHome}/cordis.patch.yml`],
+    });
+
+    await nc.openNativeAssociatedPath(`${termuxHome}/Makefile`, signal, termuxInternals);
+    assert.deepEqual(calls.pop(), {
+      command: "termux-open",
+      args: ["--view", "--content-type", "text/plain", `${termuxHome}/Makefile`],
+    });
+
     await assert.rejects(
       () => nc.openNativeFileApplication(`${termuxHome}/a.md`, "bad:app", signal, termuxInternals),
       /not registered/,

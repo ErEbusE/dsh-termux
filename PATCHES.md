@@ -68,7 +68,7 @@
 - `native-command-termux-desktop`（`dsh-native-command/lib/index.js`，条件应用）：仅当检测到 `TERMUX_VERSION` 或 `PREFIX` 含 `com.termux` 时启用（不影响普通无头 Linux）：
   - `canOpenNativePath()` 返回 `true`，恢复交付卡片、文档预览与右键菜单中的外部打开入口。
   - `queryFileApplications()` 直接返回 `termux:open`（`Android`，默认）、`termux:chooser`（`Android · Choose app`）、`termux:share`（`Android · Share`），避免调用不存在的 Linux `.desktop` / `gio mime`。
-  - `openNativeFileApplication()` / `openNativePathWithIntent()` 调用 `termux-open --view` / `--view --chooser` / `--send`。
+  - `openNativeFileApplication()` / `openNativePathWithIntent()` 调用 `termux-open --view` / `--view --chooser` / `--send`；对 `openNativeTextFile()`（`intent === "text-editor"`，如设置页打开 `cordis.patch.yml`）以及 Android `MimeTypeMap` 未映射或误判的常见配置/代码文件（如 `.yml`/`.yaml`/`.toml`/`.json`/`.ts`/`.sh`/`Makefile` 等）自动附带 `--content-type text/plain`，避免回落为 `application/octet-stream` 或 `video/mp2ts`。
   - `revealNativePath()` 与目录打开通过 `am start` 拉起 `com.termux.documents`（Termux `$HOME` 下）或 `com.android.externalstorage.documents`（`/storage/emulated/0`、`/sdcard` 下）对应 `vnd.android.document/directory`；其余目录或 `am` 失败时回退 `termux-open`。
 - `open-in-app-termux-filemanager`（`dsh-host-open-in-app/lib/index.js`，条件应用）：在 Termux 下将工作区 `filemanager`（`xdg-open`）启动路由到 `runShellOpen()` → `openNativePath()`，使目录打开同样走 `DocumentsProvider`。
 - **Android / Termux 权限前提**（脚本不自动改动用户配置）：

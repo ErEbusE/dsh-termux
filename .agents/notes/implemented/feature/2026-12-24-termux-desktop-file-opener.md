@@ -22,7 +22,7 @@ Status: implemented
      - `termux:open`（`Android`，默认）→ `termux-open --view <path>`
      - `termux:chooser`（`Android · Choose app`）→ `termux-open --view --chooser <path>`
      - `termux:share`（`Android · Share`）→ `termux-open --send <path>`
-   - `openNativePathWithIntent()`、`openNativeFileApplication()` 对文件走 `termux-open`，对目录转交 `openTermuxDirectory()`。
+   - `openNativePathWithIntent()`、`openNativeFileApplication()` 对文件走 `termux-open`，对目录转交 `openTermuxDirectory()`；同时对 `openNativeTextFile()`（`intent === "text-editor"`，如设置页打开 `cordis.patch.yml`）及 Android `MimeTypeMap` 未映射或误判的常见配置/代码扩展名与文件名（如 `.yml`/`.yaml`/`.toml`/`.json`/`.ts`/`.sh`/`Makefile` 等，不干预 `.md`/`.html`/`.svg`/`.pdf` 与媒体文件）自动传入 `--content-type text/plain`。
    - `revealNativePath()` 与 `openTermuxDirectory()` 先 `realpath`，对 Termux `$HOME` 下路径构建 `content://com.termux.documents/document/<encoded>`，对 `/storage/emulated/0`、`/sdcard` 下路径构建 `content://com.android.externalstorage.documents/document/primary%3A<rel>`，通过 `am start --user <id> -a android.intent.action.VIEW -d <uri> -t vnd.android.document/directory` 拉起系统文件管理器；其他路径或 `am` 失败时回退 `termux-open`。
 2. **新增声明式补丁 `open-in-app-termux-filemanager`（`patches/rules.mjs`）**：
    - 在 `dsh-host-open-in-app/lib/index.js` 的 `runLaunch()` 中，当处于 Termux 环境且命令为 `xdg-open` 时转交 `runShellOpen()` → `openNativePath()`，确保工作区“文件管理器打开”同样走 `DocumentsProvider`。
