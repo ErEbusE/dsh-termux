@@ -16,7 +16,7 @@
   <p><a href="README.md">中文</a> | <strong>English</strong></p>
 </div>
 
-Instead of recompiling native addons against Termux's bionic toolchain or running inside proot, `dsh-termux` bundles and runs the official Linux `arm64` Node.js binary on Termux's `glibc` runtime (**no need** to `pkg install nodejs`). Upstream npm prebuilds load unmodified, and a small patch set handles Android-specific differences (see [PATCHES.md](PATCHES.md)).
+`dsh-termux` runs `dsh` on Termux's `glibc` runtime with a bundled official Linux `arm64` Node.js binary (**no need** to `pkg install nodejs`), reusing upstream npm prebuilt native addons with zero on-device compilation and a small patch set for Android-specific differences (see [PATCHES.md](PATCHES.md)).
 
 ## Quick Install
 
@@ -62,13 +62,13 @@ dsh web --port 3080
 
 ## Updating
 
-`dsh update` is bundled inside the runtime (no repo clone needed):
+Use `dsh update` to update `dsh`, the bundled Node.js runtime, or the patch set:
 
 ```sh
 dsh update                   # interactive npm version menu (auto-refreshes patches)
 dsh update -y                # update straight to npm latest
 dsh update -t alpha -y       # switch to npm alpha channel
-dsh update -v 0.3.0-rc.4 -y  # install an exact version (requires >= 0.2.2-rc.5)
+dsh update -v 0.4.0-alpha.1 -y  # install an exact version (requires >= 0.2.2-rc.5)
 dsh update node              # update bundled Node.js binary (default: pinned LTS)
 dsh update patches           # refresh and re-apply patches only (no npm download)
 dsh update check             # check versions & local Node.js compatibility (read-only)
@@ -84,7 +84,7 @@ dsh update check             # check versions & local Node.js compatibility (rea
 | `-v, --version VER` | Install an exact `dsh` or `Node.js` version |
 | `-y, --yes` | Auto-accept prompts |
 | `--from PATH` | With `node` or `patches`: use a local directory or archive (offline) |
-| `--force` | With `node` or `patches`: force reinstall / re-apply even when unchanged |
+| `--force` | With `node`/`patches`: reinstall even when unchanged; with `dsh`: allow downgrade |
 
 > `dsh update` never restarts a running `dsh web` — restart it yourself afterwards. If local Node.js is below requirement, `dsh update` offers to upgrade Node.js first (or run `dsh update node` anytime).
 

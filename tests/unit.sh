@@ -91,7 +91,7 @@ echo "OK: opener dispatches URLs to termux-open-url and paths to termux-open"
   || fail "unexpected DSH_NODE_VERSION_REQ: '$DSH_NODE_VERSION_REQ'"
 NODE_PIN="$(tr -d '[:space:]' < "$REPO/NODE_VERSION")"
 validate_node_version "$NODE_PIN" >/dev/null || fail "NODE_VERSION '$NODE_PIN' failed validate_node_version"
-for good in "24.22.3" "24.23.0" "26.15.1" "v26.15.1" "26.16.0" "27.0.0"; do
+for good in "24.22.3" "24.23.0" "24.24.0" "26.15.1" "v26.15.1" "26.16.0" "27.0.0"; do
   validate_node_version "$good" >/dev/null || fail "'$good' should pass validate_node_version"
 done
 for bad in "22.20.0" "24.9.0" "24.22.2" "25.0.0" "26.13.0" "26.13.1" "26.14.0" "26.15.0" "v26.15.0" "27.0.0-alpha.0.3.0" "20.19.0" "abc" "24.23"; do
@@ -408,6 +408,19 @@ done
 [ "$ws_ck_before" = "$(cksum < "$V04_WS")" ] || fail "dsh_warn_v04_migrations modified $V04_WS!"
 [ "$sch_ck_before" = "$(cksum < "$V04_SCH")" ] || fail "dsh_warn_v04_migrations modified $V04_SCH!"
 [ "$cfg_ck_before" = "$(cksum < "$V04_CFG")" ] || fail "dsh_warn_v04_migrations modified $V04_CFG!"
+
+# Cross-boundary gating: upgrades already on >= 0.4.0-alpha.1 stay silent;
+# upgrades from < 0.4.0-alpha.1 or unknown prev_ver still warn.
+[ -z "$(dsh_warn_v04_migrations "0.4.0-alpha.2" "$V04_HOME" "0.4.0-alpha.1")" ] \
+  || fail "unexpected v0.4 warning for 0.4.0-alpha.1 -> 0.4.0-alpha.2"
+[ -z "$(dsh_warn_v04_migrations "0.4.0" "$V04_HOME" "0.4.0-alpha.1")" ] \
+  || fail "unexpected v0.4 warning for 0.4.0-alpha.1 -> 0.4.0"
+[ -z "$(dsh_warn_v04_migrations "0.4.1" "$V04_HOME" "0.4.0")" ] \
+  || fail "unexpected v0.4 warning for 0.4.0 -> 0.4.1"
+v04_from_03="$(dsh_warn_v04_migrations "0.4.0-alpha.1" "$V04_HOME" "0.3.0-rc.4")"
+grep -qF "$V04_WS" <<< "$v04_from_03" || fail "missing v0.4 warning for 0.3.0-rc.4 -> 0.4.0-alpha.1"
+v04_from_unk="$(dsh_warn_v04_migrations "0.4.0-alpha.1" "$V04_HOME" "unknown")"
+grep -qF "$V04_WS" <<< "$v04_from_unk" || fail "missing v0.4 warning for unknown -> 0.4.0-alpha.1"
 
 # Migrated v3 stores + migrated auxiliary-model configs stay completely silent
 printf '{"version": 3,"workspaces":[],"environments":[]}\n' > "$V04_WS"
@@ -903,15 +916,16 @@ grep -qF 'keep-prod-dsh-sentinel' "$U_BIN/dsh" \
 
 # 11f. TTY styled help output for update.sh (-h / help) and install.sh (-h)
 python3 - "$REPO/scripts/update.sh" "$REPO/packaging/install.sh" <<'PY' || fail "TTY styled help check failed"
-import os, pty, re, subprocess, sys
+import fcntl, os, pty, re, struct, subprocess, sys, termios
 
 upd, inst = sys.argv[1], sys.argv[2]
 ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
-def run_tty(cmd):
+def run_tty(cmd, cols=80):
     m, s = pty.openpty()
+    fcntl.ioctl(m, termios.TIOCSWINSZ, struct.pack("HHHH", 40, cols, 0, 0))
     env = os.environ.copy()
-    env.update({"TERM": "xterm-256color", "COLORTERM": "truecolor", "COLUMNS": "80"})
+    env.update({"TERM": "xterm-256color", "COLORTERM": "truecolor", "COLUMNS": str(cols)})
     env.pop("NO_COLOR", None)
     p = subprocess.Popen(cmd, stdin=s, stdout=s, stderr=s, env=env)
     os.close(s)
@@ -929,20 +943,41 @@ def run_tty(cmd):
     raw = b"".join(buf).decode("utf-8", errors="replace")
     return rc, raw, ansi_re.sub("", raw)
 
-for arg in ("-h", "help"):
-    rc, raw, plain = run_tty(["bash", upd, arg])
-    assert rc == 0, f"update.sh {arg} rc={rc}"
-    assert "\x1b[38;2;" in raw, f"update.sh {arg} missing TrueColor ANSI"
-    assert "Updater Help" in plain, f"update.sh {arg} missing Updater Help header"
-    assert "\n# " not in plain, f"update.sh {arg} leaked raw comment prefix"
+for cols in (40, 52, 80, 100):
+    rc, raw, plain = run_tty(["bash", upd, "-h"], cols=cols)
+    assert rc == 0, f"update.sh -h cols={cols} rc={rc}"
+    assert "\x1b[38;2;" in raw, f"update.sh -h cols={cols} missing TrueColor ANSI"
+    assert "Updater Help" in plain, f"update.sh -h cols={cols} missing Updater Help header"
+    assert "\n# " not in plain, f"update.sh -h cols={cols} leaked raw comment prefix"
     for tok in ("node", "patches", "check", "--tag", "--version", "--from", "--force"):
-        assert tok in plain, f"update.sh {arg} missing {tok}"
+        assert tok in plain, f"update.sh -h cols={cols} missing {tok}"
+    for line in plain.splitlines():
+        if "https://" in line:
+            continue
+        assert len(line) <= cols, f"update.sh -h cols={cols} overflow ({len(line)} > {cols}): {line!r}"
 
-rc, raw, plain = run_tty(["bash", inst, "-h"])
-assert rc == 0, f"install.sh -h rc={rc}"
-assert "\x1b[38;2;" in raw, "install.sh -h missing TrueColor ANSI"
-assert "Installer Help" in plain, "install.sh -h missing Installer Help header"
-assert "--no-modify-path" in plain, "install.sh -h missing --no-modify-path"
+rc, raw, plain = run_tty(["bash", upd, "help"], cols=48)
+assert rc == 0, f"update.sh help rc={rc}"
+assert "\x1b[38;2;" in raw, "update.sh help missing TrueColor ANSI"
+assert "Updater Help" in plain, "update.sh help missing Updater Help header"
+assert "\n# " not in plain, "update.sh help leaked raw comment prefix"
+for tok in ("node", "patches", "check", "--tag", "--version", "--from", "--force"):
+    assert tok in plain, f"update.sh help missing {tok}"
+for line in plain.splitlines():
+    if "https://" in line:
+        continue
+    assert len(line) <= 48, f"update.sh help cols=48 overflow ({len(line)} > 48): {line!r}"
+
+for cols in (42, 80):
+    rc, raw, plain = run_tty(["bash", inst, "-h"], cols=cols)
+    assert rc == 0, f"install.sh -h cols={cols} rc={rc}"
+    assert "\x1b[38;2;" in raw, f"install.sh -h cols={cols} missing TrueColor ANSI"
+    assert "Installer Help" in plain, f"install.sh -h cols={cols} missing Installer Help header"
+    assert "--no-modify-path" in plain, f"install.sh -h cols={cols} missing --no-modify-path"
+    for line in plain.splitlines():
+        if "https://" in line or "curl -fsSL" in line or "bash install.sh -p " in line:
+            continue
+        assert len(line) <= cols, f"install.sh -h cols={cols} overflow ({len(line)} > {cols}): {line!r}"
 
 # Styled CLI errors: unknown flags exit 1 with aligned ✕ + ╰ hint
 rc, raw, plain = run_tty(["bash", upd, "--unknown-flag"])
@@ -1081,10 +1116,10 @@ MNODE
 
 MOCK_NODE_VULN_TAR="$TMP/node-v26.15.0-linux-arm64.tar.xz"
 MOCK_NODE_26_TAR="$TMP/node-v26.15.1-linux-arm64.tar.xz"
-MOCK_NODE_24_TAR="$TMP/node-v24.23.0-linux-arm64.tar.xz"
+MOCK_NODE_24_TAR="$TMP/node-v${NODE_PIN}-linux-arm64.tar.xz"
 make_mock_node_tarball "26.15.0" "$MOCK_NODE_VULN_TAR"
 make_mock_node_tarball "26.15.1" "$MOCK_NODE_26_TAR"
-make_mock_node_tarball "24.23.0" "$MOCK_NODE_24_TAR"
+make_mock_node_tarball "$NODE_PIN" "$MOCK_NODE_24_TAR"
 
 # Offline `--from` with vulnerable 26.15.0 tarball must fail and preserve existing v24.23.0
 u_from_bad_rc=0
@@ -1102,9 +1137,9 @@ PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
 
 # Online mirror + SHA-256 verification (mismatch preserves existing; valid auto-upgrades in `update -y`)
 MOCK_MIRROR="$TMP/mock-node-mirror"
-mkdir -p "$MOCK_MIRROR/v24.23.0"
-cp "$MOCK_NODE_24_TAR" "$MOCK_MIRROR/v24.23.0/node-v24.23.0-linux-arm64.tar.xz"
-printf '%064d  node-v24.23.0-linux-arm64.tar.xz\n' 0 > "$MOCK_MIRROR/v24.23.0/SHASUMS256.txt"
+mkdir -p "$MOCK_MIRROR/v${NODE_PIN}"
+cp "$MOCK_NODE_24_TAR" "$MOCK_MIRROR/v${NODE_PIN}/node-v${NODE_PIN}-linux-arm64.tar.xz"
+printf '%064d  node-v%s-linux-arm64.tar.xz\n' 0 "$NODE_PIN" > "$MOCK_MIRROR/v${NODE_PIN}/SHASUMS256.txt"
 
 cat > "$U_TOOLS/curl" <<MCURL
 #!/bin/sh
@@ -1137,13 +1172,13 @@ u_sha_rc=0
 PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
   DSH_NODE_MIRROR="https://mock-mirror.test" \
-  bash "$U_RT_VULN/scripts/update.sh" node -v 24.23.0 -y >/dev/null 2>&1 || u_sha_rc=$?
+  bash "$U_RT_VULN/scripts/update.sh" node -v "$NODE_PIN" -y >/dev/null 2>&1 || u_sha_rc=$?
 [ "$u_sha_rc" -ne 0 ] || fail "update.sh node accepted bad SHA-256 checksum"
 [ "$("$U_RT_VULN/node/bin/node" --version)" = "v26.15.1" ] || fail "bad SHA-256 modified existing Node binary"
 
 # Write valid SHA-256, reset U_RT_VULN back to vulnerable v26.15.0, and verify `update -v 0.1.0 -y` auto-upgrades Node first
-good_sha="$(sha256sum "$MOCK_MIRROR/v24.23.0/node-v24.23.0-linux-arm64.tar.xz" | awk '{print $1}')"
-printf '%s  node-v24.23.0-linux-arm64.tar.xz\n' "$good_sha" > "$MOCK_MIRROR/v24.23.0/SHASUMS256.txt"
+good_sha="$(sha256sum "$MOCK_MIRROR/v${NODE_PIN}/node-v${NODE_PIN}-linux-arm64.tar.xz" | awk '{print $1}')"
+printf '%s  node-v%s-linux-arm64.tar.xz\n' "$good_sha" "$NODE_PIN" > "$MOCK_MIRROR/v${NODE_PIN}/SHASUMS256.txt"
 sed -i 's/echo "v26.15.1"/echo "v26.15.0"/' "$U_RT_VULN/node/bin/node"
 chmod +x "$U_RT_VULN/node/bin/node"
 
@@ -1153,14 +1188,14 @@ u_auto_err="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_NODE_MIRROR="https://mock-mirror.test" \
   bash "$U_RT_VULN/scripts/update.sh" -v 0.1.0 -y 2>&1 >/dev/null)" || u_auto_rc=$?
 [ "$u_auto_rc" -ne 0 ] || fail "update.sh -v 0.1.0 -y should stop at dsh floor after upgrading Node"
-[ "$("$U_RT_VULN/node/bin/node" --version)" = "v24.23.0" ] || fail "update.sh -y did not auto-upgrade vulnerable Node to v24.23.0"
+[ "$("$U_RT_VULN/node/bin/node" --version)" = "v${NODE_PIN}" ] || fail "update.sh -y did not auto-upgrade vulnerable Node to v${NODE_PIN}"
 grep -qF "$DSH_NPM_SUPPORT_FLOOR" <<< "$u_auto_err" || fail "update.sh did not proceed to dsh floor check after Node upgrade: $u_auto_err"
 
-# Already-current `update node -v 24.23.0 -y` skips cleanly
+# Already-current `update node -v $NODE_PIN -y` skips cleanly
 u_node_same="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT_VULN" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
-  bash "$U_RT_VULN/scripts/update.sh" node -v 24.23.0 -y)"
-grep -qF 'already v24.23.0' <<< "$u_node_same" || fail "update.sh node should report already v24.23.0: $u_node_same"
+  bash "$U_RT_VULN/scripts/update.sh" node -v "$NODE_PIN" -y)"
+grep -qF "already v${NODE_PIN}" <<< "$u_node_same" || fail "update.sh node should report already v${NODE_PIN}: $u_node_same"
 
 # 11g. Atomic machinery install helpers (new inode, +x preservation, dir swap & rollback)
 AT_DIR="$TMP/atomic-test"

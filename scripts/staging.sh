@@ -163,6 +163,10 @@ cmd_install() {
   local node_bin="$STAGING_DIR/node/bin/node"
   local dsh_bin="$app_dir/node_modules/@deepseek-ai/dsh/lib/bin.js"
   local wrapper="$STAGING_DIR/bin/$CMD_NAME"
+  local prev_ver=""
+  if [ -x "$wrapper" ]; then
+    prev_ver="$("$wrapper" --version 2>/dev/null | tr -d '\r' || true)"
+  fi
 
   if [ -n "$pkg_path" ] || [ -n "$release_tag" ]; then
     local tmp_root dl_dir tarball url staging_parent staging_new staging_backup elf_log
@@ -285,7 +289,7 @@ cmd_install() {
   node_ver="$(run_glibc_node "$node_bin" --version 2>/dev/null | tr -d '\r' || echo unknown)"
   installed_ver="$("$wrapper" --version 2>/dev/null | tr -d '\r' || echo unknown)"
   project_ver="$(tr -d '[:space:]' < "$STAGING_DIR/VERSION" 2>/dev/null || echo unknown)"
-  mig_warn_v04="$(dsh_warn_v04_migrations "$installed_ver" "$STAGING_HOME" 2>&1 || true)"
+  mig_warn_v04="$(dsh_warn_v04_migrations "$installed_ver" "$STAGING_HOME" "$prev_ver" 2>&1 || true)"
   if [ -n "$mig_warn_v04" ]; then
     ui_warn "Migration" "dsh 0.4.0+ storage/config migration notices (not modified)"
     dump_warn_text "$mig_warn_v04"

@@ -16,7 +16,7 @@
   <p><strong>中文</strong> | <a href="README.en.md">English</a></p>
 </div>
 
-基于 Termux 的 `glibc` 运行时直接执行内置的官方 Linux `arm64` Node.js（**无需**安装 Termux 自带的 `nodejs`），完整复用 npm 预编译原生模块，无需端侧编译，仅通过少量精准补丁适配 Android 限制（详见 [PATCHES.md](PATCHES.md)）。
+`dsh-termux` 在 Termux 的 `glibc` 运行时上打包并运行 `dsh`，自带官方 Linux `arm64` Node.js 二进制（**无需**额外执行 `pkg install nodejs`），直接复用 npm 预编译原生模块、无需端侧编译，仅通过少量精准补丁适配 Android 限制（详见 [PATCHES.md](PATCHES.md)）。
 
 ## 快速安装
 
@@ -62,13 +62,13 @@ dsh web --port 3080
 
 ## 日常更新
 
-安装后自带 `dsh update` 命令，无需克隆仓库：
+安装完成后可直接使用 `dsh update` 更新 `dsh`、内置 Node.js 与补丁集：
 
 ```sh
 dsh update                   # 交互选择 npm 版本（自动同步补丁集）
 dsh update -y                # 直接更新到 npm latest
 dsh update -t alpha -y       # 切换到 npm alpha 通道
-dsh update -v 0.3.0-rc.4 -y  # 安装指定版本（仅支持 >= 0.2.2-rc.5）
+dsh update -v 0.4.0-alpha.1 -y  # 安装指定版本（仅支持 >= 0.2.2-rc.5）
 dsh update node              # 更新内置 Node.js 二进制（默认同步项目推荐版本）
 dsh update patches           # 仅刷新并重打补丁集（不下载 npm 包）
 dsh update check             # 查看版本与 Node.js 合规状态（只读）
@@ -84,7 +84,7 @@ dsh update check             # 查看版本与 Node.js 合规状态（只读）
 | `-v, --version VER` | 指定精确的 `dsh` 或 `Node.js` 版本 |
 | `-y, --yes` | 自动确认提示 |
 | `--from PATH` | 配合 `node` 或 `patches` 使用本地目录或归档包（可离线） |
-| `--force` | 配合 `node` 或 `patches`，即使未变更也强制重装/重打 |
+| `--force` | 配合 `node`/`patches` 强制重装/重打；配合 `dsh` 允许降级 |
 
 > `dsh update` 不会自动重启正在运行的 `dsh web`，更新后手动重启即可；若本地 Node.js 低于最低要求，`dsh update` 会提示先升级 Node.js 再继续更新（也可随时执行 `dsh update node`）。
 

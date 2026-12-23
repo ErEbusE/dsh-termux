@@ -78,6 +78,9 @@ if [ "$USE_COLOR" = "1" ]; then
 fi
 
 TERM_COLS="${COLUMNS:-}"
+if [ -z "$TERM_COLS" ] && [ -r /dev/tty ] && command -v stty >/dev/null 2>&1; then
+  TERM_COLS="$(stty size </dev/tty 2>/dev/null | awk '{print $2}' || true)"
+fi
 if [ -z "$TERM_COLS" ] && command -v tput >/dev/null 2>&1; then
   TERM_COLS="$(tput cols 2>/dev/null || true)"
 fi
@@ -86,7 +89,7 @@ if ! [[ "${TERM_COLS:-}" =~ ^[0-9]+$ ]] || [ "$TERM_COLS" -lt 20 ]; then
 fi
 
 RULE_WIDTH=$(( TERM_COLS - 4 ))
-[ "$RULE_WIDTH" -lt 36 ] && RULE_WIDTH=36
+[ "$RULE_WIDTH" -lt 20 ] && RULE_WIDTH=20
 [ "$RULE_WIDTH" -gt 52 ] && RULE_WIDTH=52
 
 RULE_POOL="────────────────────────────────────────────────────────────"
@@ -98,9 +101,19 @@ ui_rule() {
 ui_header() {
   local subtitle="${1:-dsh-termux}"
   printf '\n'
-  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
-    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
-  printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
+  if [ "$TERM_COLS" -lt $(( 24 + ${#subtitle} )) ]; then
+    printf '  %s◆%s  %s%sDeepSeek Harness%s\n' \
+      "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+    printf '     %s%s%s\n' "$DS_BLUE_300" "$subtitle" "$NC"
+  else
+    printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
+      "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
+  fi
+  if [ "$TERM_COLS" -lt 46 ]; then
+    printf '     %sAndroid arm64 · glibc · no root%s\n' "$DS_MUTED" "$NC"
+  else
+    printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
+  fi
   ui_rule
 }
 
@@ -222,15 +235,46 @@ Examples:
 EOF
 }
 
+_inst_wrap_lines() {
+  local text="$1" first_prefix="$2" cont_prefix="$3" first_w="$4" cont_w="$5"
+  [ "$first_w" -lt 12 ] && first_w=12
+  [ "$cont_w" -lt 12 ] && cont_w=12
+  local word line="" line_len=0 cur_w="$first_w" prefix="$first_prefix"
+  for word in $text; do
+    if [ -z "$line" ]; then
+      line="$word"
+      line_len="${#word}"
+    elif [ $(( line_len + 1 + ${#word} )) -le "$cur_w" ]; then
+      line+=" $word"
+      line_len=$(( line_len + 1 + ${#word} ))
+    else
+      printf '%s%s%s%s\n' "$prefix" "$DS_MUTED" "$line" "$NC"
+      prefix="$cont_prefix"
+      cur_w="$cont_w"
+      line="$word"
+      line_len="${#word}"
+    fi
+  done
+  if [ -n "$line" ]; then
+    printf '%s%s%s%s\n' "$prefix" "$DS_MUTED" "$line" "$NC"
+  fi
+}
+
 usage_opt() {
-  local raw_left="$1" styled_left="$2" desc="$3" pad_len pad
-  if [ "$TERM_COLS" -lt 68 ] && [ $(( 25 + ${#desc} )) -gt "$TERM_COLS" ]; then
-    printf '    %s\n      %s%s%s\n' "$styled_left" "$DS_MUTED" "$desc" "$NC"
+  local raw_left="$1" styled_left="$2" desc="$3" pad_len pad right_col cont_pad max_w
+  max_w=$(( TERM_COLS - 1 ))
+  [ "$max_w" -lt 24 ] && max_w=24
+  if [ "$TERM_COLS" -lt 80 ]; then
+    printf '  %s\n' "$styled_left"
+    _inst_wrap_lines "$desc" "    " "    " $(( max_w - 4 )) $(( max_w - 4 ))
   else
     pad_len=$(( 21 - ${#raw_left} ))
     [ "$pad_len" -lt 2 ] && pad_len=2
     pad="$(printf '%*s' "$pad_len" "")"
-    printf '    %s%s%s%s%s\n' "$styled_left" "$pad" "$DS_MUTED" "$desc" "$NC"
+    right_col=$(( 4 + ${#raw_left} + pad_len ))
+    cont_pad="$(printf '%*s' "$right_col" "")"
+    printf '    %s%s' "$styled_left" "$pad"
+    _inst_wrap_lines "$desc" "" "$cont_pad" $(( max_w - right_col )) $(( max_w - right_col ))
   fi
 }
 
@@ -270,7 +314,13 @@ usage_styled() {
     "$DS_TEXT" "$NC" "$DS_BLUE_300" "$NC" "$DS_ICE" "$NC" "$DS_BLUE_300" "$NC"
   printf '    %sbash install.sh%s %s--no-modify-path%s\n' \
     "$DS_TEXT" "$NC" "$DS_BLUE_300" "$NC"
-  printf '\n  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+  local max_w=$(( TERM_COLS - 1 ))
+  [ "$max_w" -lt 24 ] && max_w=24
+  if [ $(( 8 + 19 + ${#REPO} )) -gt "$max_w" ]; then
+    printf '\n  %sDocs:%s\n    %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+  else
+    printf '\n  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+  fi
 }
 
 usage() {

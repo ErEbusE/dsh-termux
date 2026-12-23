@@ -18,7 +18,7 @@
 #
 # Usage:
 #   bash packaging/build-runtime.sh                        # defaults
-#   DSH_NODE_VERSION=24.23.0 bash packaging/build-runtime.sh
+#   DSH_NODE_VERSION=24.24.0 bash packaging/build-runtime.sh
 #   DSH_DSH_VERSION=@deepseek-ai/dsh@next bash packaging/build-runtime.sh
 #
 # Env:

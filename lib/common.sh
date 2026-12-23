@@ -68,6 +68,9 @@ if [ "$USE_COLOR" = "1" ]; then
 fi
 
 TERM_COLS="${COLUMNS:-}"
+if [ -z "$TERM_COLS" ] && [ -r /dev/tty ] && command -v stty >/dev/null 2>&1; then
+  TERM_COLS="$(stty size </dev/tty 2>/dev/null | awk '{print $2}' || true)"
+fi
 if [ -z "$TERM_COLS" ] && command -v tput >/dev/null 2>&1; then
   TERM_COLS="$(tput cols 2>/dev/null || true)"
 fi
@@ -76,7 +79,7 @@ if ! [[ "${TERM_COLS:-}" =~ ^[0-9]+$ ]] || [ "$TERM_COLS" -lt 20 ]; then
 fi
 
 RULE_WIDTH=$(( TERM_COLS - 4 ))
-[ "$RULE_WIDTH" -lt 36 ] && RULE_WIDTH=36
+[ "$RULE_WIDTH" -lt 20 ] && RULE_WIDTH=20
 [ "$RULE_WIDTH" -gt 52 ] && RULE_WIDTH=52
 
 RULE_POOL="────────────────────────────────────────────────────────────"
@@ -88,9 +91,19 @@ ui_rule() {
 ui_header() {
   local subtitle="${1:-dsh-termux}"
   printf '\n'
-  printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
-    "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
-  printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
+  if [ "$TERM_COLS" -lt $(( 24 + ${#subtitle} )) ]; then
+    printf '  %s◆%s  %s%sDeepSeek Harness%s\n' \
+      "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+    printf '     %s%s%s\n' "$DS_BLUE_300" "$subtitle" "$NC"
+  else
+    printf '  %s◆%s  %s%sDeepSeek Harness%s  %s·%s  %s%s%s\n' \
+      "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$subtitle" "$NC"
+  fi
+  if [ "$TERM_COLS" -lt 46 ]; then
+    printf '     %sAndroid arm64 · glibc · no root%s\n' "$DS_MUTED" "$NC"
+  else
+    printf '     %sAndroid arm64 · glibc runtime · zero root%s\n' "$DS_MUTED" "$NC"
+  fi
   ui_rule
 }
 
@@ -306,7 +319,7 @@ DSH_NODE_VERSION_REQ="^24.22.3 || >=26.15.1"
 validate_node_version() {
   local v="${1#v}"
   if ! [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    echo "   (expected X.Y.Z, e.g. 24.23.0)"
+    echo "   (expected X.Y.Z, e.g. 24.24.0)"
     return 1
   fi
   local major minor patch
@@ -1042,7 +1055,7 @@ dsh_warn_removed_agent_loop_agents() {
   return 0
 }
 
-# dsh_warn_v04_migrations <target-version> [dsh-home]
+# dsh_warn_v04_migrations <target-version> [dsh-home] [prev-version]
 # Upstream dsh 0.4.0-alpha.1 introduced two breaking local-state changes:
 #   1. <DSH_HOME>/storages/workspace.json and schedule.json upgrade from v2 to
 #      v3 on first launch (and sessions record `environment/change`), which
@@ -1050,13 +1063,21 @@ dsh_warn_removed_agent_loop_agents() {
 #   2. Legacy auxiliary-model fields in cordis.patch.yml / cordis.yml prevent
 #      timeline-experimental, translator/cot-translation, and session-title-llm
 #      from starting until migrated to `auxiliary-model-*` / `provider: llm`.
-# Inspects user files read-only; always returns 0.
+# When optional `prev-version` is >= 0.4.0-alpha.1, stays silent so 0.4.x -> 0.4.x
+# upgrades do not repeat migration notices. Inspects user files read-only;
+# always returns 0.
 dsh_warn_v04_migrations() {
-  local ver="${1:-}" dsh_home="${2:-${DSH_HOME:-$HOME/.dsh}}"
-  local rc=0 f
+  local ver="${1:-}" dsh_home="${2:-${DSH_HOME:-$HOME/.dsh}}" prev_ver="${3:-}"
+  local rc=0 prev_rc=0 f
   local -a storage_hits=() aux_hits=()
   dsh_version_cmp "$ver" "0.4.0-alpha.1" || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 1 ] || return 0
+  if [ -n "$prev_ver" ] && _dsh_semver_parts "$prev_ver" >/dev/null 2>&1; then
+    dsh_version_cmp "$prev_ver" "0.4.0-alpha.1" || prev_rc=$?
+    if [ "$prev_rc" -eq 0 ] || [ "$prev_rc" -eq 1 ]; then
+      return 0
+    fi
+  fi
   [ -d "$dsh_home" ] || return 0
 
   for f in \
