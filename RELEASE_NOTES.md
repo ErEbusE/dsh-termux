@@ -5,13 +5,12 @@
 - 每次发版前由维护者或 Agent 更新本文件即可（仅记录自上一正式版以来的增量变更）。
 -->
 
-### 修复（v3.1.1）
+### 修复（v3.1.2）
 
-- **修复 `v2.2.1` 升级 `v3` 后执行 `dsh update -y` 报无 `manifest.json` 错误**：
-  - 根因：旧版 `v2.2.1`（`git apply` 补丁体系）没有 `app/.dsh-termux-patches/manifest.json`；升到 `v3` 后若目标版本仍是已安装的 `0.3.0-rc.4`（或存在未升版的子包），`npm install` 会跳过重新解包已有 `@deepseek-ai/*` 目录，导致 `patches/apply.mjs` 检测到残留标记后报错中止（`appears already patched without a matching manifest`）。
-  - 修复：`patches/apply.mjs` 新增 `unmanifested` 检测子命令（同时识别 `dsh-termux-` 与 `platformLinkDenied` 标记），`lib/patches.sh` 暴露 `dsh_list_unmanifested_packages`；`dsh update` 在 `npm install` 前仅将检测到遗留补丁的 `@deepseek-ai/*` 小包移入临时备份目录迫使 npm 重新解包纯净文件（不触碰大型原生依赖），若 `npm install` 失败则自动原样回滚。
-  - `dsh update patches` 遇无 `manifest` 遗留补丁时给出明确提示，引导执行 `dsh update -v <installed> -y` 或 `-t alpha -y` 完成迁移。
+- **修复 `dsh web` 与侧边栏终端显示 UTC 时区的问题**：
+  - `lib/common.sh`（`write_dsh_wrapper` 与 `run_glibc_node`）将 `/data/data/com.termux/files/usr/glibc/bin` 从 `PATH` 前置改为**追加到末尾**，避免 glibc `coreutils`/`util-linux`（如 `glibc-runner` 默认 `Recommends` 带来的 `date`）覆盖 Termux bionic 命令，让 `date`、`bash`、`curl` 等用户态工具优先走 Termux 原生 bionic（正确对接 Android 时区库与 `netd`）；`node`/`dsoffice` 已通过 patched ELF interpreter 直接加载 glibc 库，`glibc/bin` 专属命令仍可在末尾兜底命中。
+  - 启动器在未显式设置 `$TZ` 时自动从 `getprop persist.sys.timezone`（回退 `/system/bin/getprop`）读取 IANA 时区并导出到 `TZ`（保留外部显式传入的 `$TZ`），修复 glibc Node.js `Date`/`Intl`、Agent 本地日期及 `schedule` 定时任务按 UTC 偏移的问题。
 
 ### 升级提示
 
-- 若你在 `v3.1.0` 上遇到了 `appears already patched without a matching manifest`，直接重新运行 `dsh update -y`（或 `dsh update -t alpha -y` 升级至 `0.4.0-alpha.1`）即可自动完成迁移并建立 `v3` 补丁清单。
+- 已有 `v3.x` 用户可直接运行 `dsh update patches` 并重启 `dsh web` 刷新启动器即可生效（本地 `*-glibc` 包无需调整）。
