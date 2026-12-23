@@ -23,12 +23,14 @@ dsh-termux/
 在 Termux 真机验收新版本或新补丁时，使用 [scripts/staging.sh](scripts/staging.sh) 构建独立环境，不触碰主运行时（`~/.local/opt/dsh-termux`、`~/.local/bin/dsh`、`~/.bashrc`），对 `~/.dsh` 仅只读拷贝凭据、绝不写入：
 
 ```sh
-bash scripts/staging.sh install -t alpha -y   # 安装到 ~/.local/opt/dsh-termux-staging
-dsh-staging --version                         # 数据目录固定为 ~/.dsh-staging
-dsh-staging web --port 3180                   # 与主环境并行运行
-bash scripts/staging.sh status                # 查看版本与凭据状态
-bash scripts/staging.sh sync-creds [--force]  # 单向安全拷贝 .credentials.yaml / .env（0600）
-bash scripts/staging.sh clean [--all]         # 清理运行时（--all 连同 ~/.dsh-staging 一并删除）
+bash scripts/staging.sh install -t alpha -y        # 安装 npm dist-tag 到 ~/.local/opt/dsh-termux-staging
+bash scripts/staging.sh install -r <tag> -y        # 直接安装 GitHub Release / pre-release 运行时包
+bash scripts/staging.sh install -p <tarball> -y    # 安装本地 dsh-termux-runtime.tar.gz 离线包
+dsh-staging --version                              # 数据目录固定为 ~/.dsh-staging
+dsh-staging web --port 3180                        # 与主环境并行运行
+bash scripts/staging.sh status                     # 查看版本与凭据状态
+bash scripts/staging.sh sync-creds [--force]       # 单向安全拷贝 .credentials.yaml / .env（0600）
+bash scripts/staging.sh clean [--all]              # 清理运行时（--all 连同 ~/.dsh-staging 一并删除）
 ```
 
 ## 测试体系
@@ -57,7 +59,7 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 | `candidate-artifact.yml` | `lib/`、`scripts/`、`packaging/`、`patches/` 或版本文件变更 PR 及手动触发 | 构建候选产物并上传 Artifact（不发布） |
 | `update-release-assets.yml` | 手动触发（`workflow_dispatch`） | 将已验证的 `candidate-artifact` 产物在 GitHub 机房内原地覆盖到已有 Release（不新建发版、不改 Tag） |
 | `release.yml` | push 到 `release` 分支或手动触发 | 构建并发布正式 Release（Tag 为 `v<VERSION>`） |
-| `pre-release.yml` | 手动触发（PR 变更时仅 dry-run） | 从上游源码构建预发布版（Tag 为 `v<VERSION>-pre.<sha7>`，不影响 `releases/latest`） |
+| `pre-release.yml` | 手动触发（PR 变更时仅 dry-run） | 从上游源码构建预发布版（支持 `ref`、`tag`、`node_version`、`force`、`dry_run`；自动生成正文不读取 `RELEASE_NOTES.md`，缓存 pnpm store，`dry_run`/PR 上传 7 天 Artifact，发布时强制 `make_latest: false` 不影响 `releases/latest`） |
 
 ## 发版流程
 

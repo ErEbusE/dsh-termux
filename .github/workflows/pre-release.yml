@@ -1,21 +1,35 @@
 name: pre-release
 
 # Manual pre-release built from upstream deepseek-harness source (never touches
-# `releases/latest` or `dsh-termux-patches.tar.gz`). PR edits run in dry-run.
+# `releases/latest`, `dsh-termux-patches.tar.gz`, or `RELEASE_NOTES.md`).
+# PR edits and `dry_run=true` runs upload workflow artifacts instead of publishing.
 
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: 'upstream ref to build (blank = newest upstream release tag)'
+        description: 'Upstream git ref to build (blank = newest upstream release/tag)'
         required: false
         default: ''
       notes:
-        description: 'Optional release notes (blank = RELEASE_NOTES.md)'
+        description: 'Optional release notes (blank = auto-generated; never reads RELEASE_NOTES.md)'
         required: false
         default: ''
+      tag:
+        description: 'Tag override (blank = v<VERSION>-pre.<sha7>)'
+        required: false
+        default: ''
+      node_version:
+        description: 'Node.js version override (blank = NODE_VERSION file)'
+        required: false
+        default: ''
+      force:
+        description: 'Rebuild and overwrite an existing pre-release with the same tag'
+        required: false
+        type: boolean
+        default: false
       dry_run:
-        description: 'Build and verify without publishing'
+        description: 'Build, verify, and upload workflow artifact without publishing a Release'
         required: false
         type: boolean
         default: false
@@ -43,21 +57,40 @@ jobs:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INPUT_REF: ${{ github.event.inputs.ref }}
       INPUT_NOTES: ${{ github.event.inputs.notes }}
+      INPUT_TAG: ${{ github.event.inputs.tag }}
+      INPUT_NODE_VERSION: ${{ github.event.inputs.node_version }}
+      INPUT_FORCE: ${{ github.event.inputs.force }}
+      INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - name: Resolve mode
         id: mode
+        shell: bash
         run: |
           set -euo pipefail
           publish=1
           [ "${{ github.event_name }}" = "pull_request" ] && publish=0
-          [ "${{ github.event.inputs.dry_run }}" = "true" ] && publish=0
-          echo "publish=$publish" >> "$GITHUB_OUTPUT"
-          echo "mode: $([ "$publish" = 1 ] && echo publish || echo dry-run)"
+          [ "${INPUT_DRY_RUN:-false}" = "true" ] && publish=0
+          force=0
+          [ "${INPUT_FORCE:-false}" = "true" ] && force=1
+          {
+            echo "publish=$publish"
+            echo "force=$force"
+          } >> "$GITHUB_OUTPUT"
+          if [ "$publish" = 0 ]; then
+            echo "mode: dry-run (upload artifact only)"
+          elif [ "$force" = 1 ]; then
+            echo "mode: publish (force)"
+          else
+            echo "mode: publish"
+          fi
 
       - name: Resolve upstream ref
         id: target
+        shell: bash
         run: |
           set -euo pipefail
           if [ -n "${INPUT_REF:-}" ]; then
@@ -92,53 +125,127 @@ jobs:
 
       - name: Compute pre-release identity
         id: id
+        shell: bash
         run: |
           set -euo pipefail
+          # shellcheck source=lib/common.sh
+          source lib/common.sh
           sha="$(git -C upstream rev-parse --short=7 HEAD)"
+          full_sha="$(git -C upstream rev-parse HEAD)"
+          self_sha="$(git rev-parse --short=7 HEAD)"
           ver="$(node -p "require('./upstream/package.json').version")"
           pv="$(tr -d '[:space:]' < VERSION)"
-          node_ver="$(tr -d '[:space:]' < NODE_VERSION)"
-          tag="v${pv}-pre.${sha}"
+          node_ver="${INPUT_NODE_VERSION:-$(tr -d '[:space:]' < NODE_VERSION)}"
+          node_ver="${node_ver#v}"
+          if ! validate_node_version "$node_ver"; then
+            echo "!! unsupported Node.js version: $node_ver (required: $DSH_NODE_VERSION_REQ)" >&2
+            exit 1
+          fi
+          tag="${INPUT_TAG:-v${pv}-pre.${sha}}"
           case "$tag" in
             *[!A-Za-z0-9._-]*) echo "!! illegal tag: $tag" >&2; exit 1 ;;
           esac
           {
-            echo "sha=$sha"; echo "ver=$ver"; echo "pv=$pv"
-            echo "node_ver=$node_ver"; echo "tag=$tag"
+            echo "sha=$sha"
+            echo "full_sha=$full_sha"
+            echo "self_sha=$self_sha"
+            echo "ver=$ver"
+            echo "pv=$pv"
+            echo "node_ver=$node_ver"
+            echo "tag=$tag"
           } >> "$GITHUB_OUTPUT"
-          echo "tag=$tag  upstream=${{ steps.target.outputs.ref }} ($sha, dsh $ver)"
+          echo "tag=$tag  upstream=${{ steps.target.outputs.ref }} ($sha, dsh $ver)  node=$node_ver  self=$self_sha"
 
-      - name: Skip if tag already released
+      - name: Check release gate
         id: gate
+        shell: bash
+        env:
+          TAG: ${{ steps.id.outputs.tag }}
+          PUBLISH: ${{ steps.mode.outputs.publish }}
+          FORCE: ${{ steps.mode.outputs.force }}
         run: |
           set -euo pipefail
-          code="$(curl -sS -o /dev/null -w '%{http_code}' \
-            -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/releases/tags/${{ steps.id.outputs.tag }}")"
-          if [ "$code" = "200" ]; then
-            echo "::notice::${{ steps.id.outputs.tag }} already exists; skipping."
-            echo "build=0" >> "$GITHUB_OUTPUT"
-          else
-            echo "build=1" >> "$GITHUB_OUTPUT"
+          if [ "$PUBLISH" != "1" ]; then
+            echo "dry-run/PR mode: always build and upload workflow artifact."
+            {
+              echo "build=1"
+              echo "replace=0"
+            } >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          resp="$(mktemp)"
+          trap 'rm -f "$resp"' EXIT
+          code="$(curl -sS -o "$resp" -w '%{http_code}' \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")"
+          case "$code" in
+            404)
+              {
+                echo "build=1"
+                echo "replace=0"
+              } >> "$GITHUB_OUTPUT"
+              ;;
+            200)
+              is_pre="$(python3 -c 'import json,sys; print("true" if json.load(open(sys.argv[1])).get("prerelease") else "false")' "$resp")"
+              if [ "$is_pre" != "true" ]; then
+                echo "!! refusing to overwrite stable release ${TAG}" >&2
+                exit 1
+              fi
+              if [ "$FORCE" = "1" ]; then
+                echo "::notice::${TAG} already exists as a pre-release; force=true so rebuilding and overwriting it."
+                {
+                  echo "build=1"
+                  echo "replace=1"
+                } >> "$GITHUB_OUTPUT"
+              else
+                echo "::notice::${TAG} already exists; skipping (pass force=true to rebuild and overwrite)."
+                {
+                  echo "build=0"
+                  echo "replace=0"
+                } >> "$GITHUB_OUTPUT"
+              fi
+              ;;
+            *)
+              echo "!! unexpected HTTP ${code} checking release ${TAG}" >&2
+              cat "$resp" >&2 || true
+              exit 1
+              ;;
+          esac
 
       - uses: actions/setup-node@v7
         if: steps.gate.outputs.build == '1'
         with:
-          node-version-file: NODE_VERSION
+          node-version: ${{ steps.id.outputs.node_ver }}
           package-manager-cache: false
 
       - name: Install pnpm
+        id: pnpm
         if: steps.gate.outputs.build == '1'
+        working-directory: upstream
+        shell: bash
         run: |
           set -euo pipefail
-          pm="$(node -p "require('./upstream/package.json').packageManager || ''")"
+          pm="$(node -p "require('./package.json').packageManager || ''")"
           corepack enable
           if [ -n "$pm" ]; then corepack prepare "$pm" --activate; else npm install -g pnpm; fi
+          store_path="$(pnpm store path --silent)"
+          echo "store_path=$store_path" >> "$GITHUB_OUTPUT"
+          echo "pnpm=$(pnpm --version)  store=$store_path"
+
+      - name: Cache pnpm store
+        if: steps.gate.outputs.build == '1'
+        uses: actions/cache@v6
+        with:
+          path: ${{ steps.pnpm.outputs.store_path }}
+          key: pre-release-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('upstream/pnpm-lock.yaml') }}
+          restore-keys: |
+            pre-release-pnpm-${{ runner.os }}-${{ runner.arch }}-
 
       - name: Build and pack upstream
         if: steps.gate.outputs.build == '1'
         working-directory: upstream
+        shell: bash
         run: |
           set -euo pipefail
           pnpm install --frozen-lockfile
@@ -151,6 +258,7 @@ jobs:
         env:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
           DSH_SOURCE_TREE: ${{ github.workspace }}/upstream
+          DSH_NODE_VERSION: ${{ steps.id.outputs.node_ver }}
         run: bash packaging/build-runtime.sh
 
       - name: Stage pre-release artifacts
@@ -171,29 +279,39 @@ jobs:
           DSH_RUNTIME_DIR: ${{ github.workspace }}/dsh-termux
         run: bash packaging/package-runtime.sh smoke
 
+      - name: Upload dry-run artifact
+        if: steps.gate.outputs.build == '1' && steps.mode.outputs.publish != '1'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dsh-termux-prerelease-${{ steps.id.outputs.sha }}-${{ github.run_id }}
+          path: |
+            dsh-termux-runtime.tar.gz
+            install.sh
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Assemble pre-release body
-        if: steps.gate.outputs.build == '1'
+        if: steps.gate.outputs.build == '1' && steps.mode.outputs.publish == '1'
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY' > prerelease-body.md
-          import os, re, textwrap
-          from pathlib import Path
+          import os, textwrap
 
           notes = os.environ.get("INPUT_NOTES", "").strip()
-          if not notes and Path("RELEASE_NOTES.md").is_file():
-              raw = Path("RELEASE_NOTES.md").read_text(encoding="utf-8")
-              notes = re.sub(r"<!--.*?-->", "", raw, flags=re.S).strip()
-
           repo = os.environ["GITHUB_REPOSITORY"]
+          upstream = os.environ["UPSTREAM"]
           tag = os.environ["TAG"]
           up_ref = os.environ["UP_REF"]
           up_sha = os.environ["UP_SHA"]
+          up_full_sha = os.environ["UP_FULL_SHA"]
+          self_sha = os.environ["SELF_SHA"]
           dsh_ver = os.environ["DSH_VER"]
           node_ver = os.environ["NODE_VER"]
+          up_url = f"https://github.com/{upstream}/tree/{up_full_sha}"
 
           parts = [
-              f"> **预发布预览版（源码构建）**：基于上游 `{up_ref}`（`{up_sha}`）构建，仅供尝鲜测试，不影响稳定通道 `releases/latest`。"
+              f"> **预发布预览版（源码构建）**：基于上游 [`{up_ref}`]({up_url})（`{up_sha}`）自动构建，仅供测试尝鲜，不影响稳定通道 `releases/latest`。"
           ]
           if notes:
               parts.append(notes)
@@ -203,14 +321,17 @@ jobs:
 
               | 组件 | 版本 |
               |---|---|
-              | dsh-termux | `{tag}` |
-              | `@deepseek-ai/dsh` | `{dsh_ver}`（源码构建 `{up_sha}`） |
+              | dsh-termux | `{tag}` (`{self_sha}`) |
+              | `@deepseek-ai/dsh` | `{dsh_ver}`（源码 [`{up_sha}`]({up_url})） |
               | Node.js (linux-arm64) | `{node_ver}` |
 
-              ### 安装 / 回退稳定版（Termux arm64）
+              ### 安装 / 隔离试用 / 回退（Termux arm64）
 
               ```sh
-              # 安装此预发布版
+              # 隔离安装到 dsh-staging（不触碰主环境）
+              bash scripts/staging.sh install -r {tag} -y
+
+              # 直接安装此预发布版
               curl -fsSL https://github.com/{repo}/releases/download/{tag}/install.sh | bash -s -- -r {tag} -y
 
               # 回退到最新稳定版
@@ -222,11 +343,26 @@ jobs:
           PY
           cat prerelease-body.md
         env:
+          UPSTREAM: ${{ env.UPSTREAM }}
           TAG: ${{ steps.id.outputs.tag }}
           UP_REF: ${{ steps.target.outputs.ref }}
           UP_SHA: ${{ steps.id.outputs.sha }}
+          UP_FULL_SHA: ${{ steps.id.outputs.full_sha }}
+          SELF_SHA: ${{ steps.id.outputs.self_sha }}
           DSH_VER: ${{ steps.id.outputs.ver }}
           NODE_VER: ${{ steps.id.outputs.node_ver }}
+
+      - name: Move existing pre-release tag (force)
+        if: steps.gate.outputs.replace == '1' && steps.mode.outputs.publish == '1'
+        env:
+          TAG: ${{ steps.id.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+            -X PATCH -f sha="$TARGET_SHA" -F force=true >/dev/null
+          echo "Moved tag ${TAG} -> ${TARGET_SHA}"
 
       - name: Publish pre-release
         if: steps.gate.outputs.build == '1' && steps.mode.outputs.publish == '1'
@@ -237,6 +373,7 @@ jobs:
           fail_on_unmatched_files: true
           name: ${{ steps.id.outputs.tag }} (dsh ${{ steps.id.outputs.ver }} source)
           prerelease: true
+          make_latest: false
           body_path: prerelease-body.md
           files: |
             ${{ env.ARCHIVE }}
@@ -244,11 +381,23 @@ jobs:
 
       - name: Summarize
         if: always()
+        shell: bash
         run: |
           set -euo pipefail
+          if [ "${{ steps.mode.outputs.publish }}" = "0" ]; then
+            mode="dry-run"
+          elif [ "${{ steps.mode.outputs.force }}" = "1" ]; then
+            mode="publish (force)"
+          else
+            mode="publish"
+          fi
           {
             echo "### pre-release (${{ github.event_name }})"
+            echo "- mode: \`$mode\`"
             echo "- upstream: \`${{ steps.target.outputs.ref }}\` (\`${{ steps.id.outputs.sha }}\`, dsh \`${{ steps.id.outputs.ver }}\`)"
+            echo "- node: \`${{ steps.id.outputs.node_ver }}\`"
             echo "- tag: \`${{ steps.id.outputs.tag }}\`"
-            echo "- publish: \`${{ steps.mode.outputs.publish }}\`"
+            if [ "${{ steps.gate.outputs.build }}" = "1" ] && [ "${{ steps.mode.outputs.publish }}" = "0" ]; then
+              echo "- artifact: \`dsh-termux-prerelease-${{ steps.id.outputs.sha }}-${{ github.run_id }}\`"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

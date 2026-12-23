@@ -123,16 +123,25 @@ NPM_CLI="$NODE_ROOT/lib/node_modules/npm/bin/npm-cli.js"
 # is versioned and released independently of dsh (0.1.1 while dsh is 0.1.2-*),
 # so npm resolves it like any other external dependency.
 stage_from_source() {
-  local tree="$1" dir count
+  local tree="$1" dir summary
   local -a dirs=()
   for dir in "$tree/dist/npm" "$tree/dist/npm-vendor"; do
     [ -d "$dir" ] || { echo "!! source build produced no $dir — run release:pack first" >&2; return 1; }
     dirs+=("$dir")
   done
-  count="$("$NODE_BIN" -e '
+  summary="$("$NODE_BIN" -e '
     const fs = require("node:fs"), path = require("node:path");
+    const { execFileSync } = require("node:child_process");
+    const acceptsNpmPlatform = (list, current) => {
+      if (!Array.isArray(list) || list.length === 0) return true;
+      const blocked = list.filter((e) => typeof e === "string" && e.startsWith("!")).map((e) => e.slice(1));
+      if (blocked.includes(current)) return false;
+      const allowed = list.filter((e) => typeof e === "string" && !e.startsWith("!"));
+      return allowed.length === 0 || allowed.includes(current);
+    };
     const dirs = process.argv.slice(1);
     const deps = {};
+    const optDeps = {};
     for (const dir of dirs) {
       const tarballs = fs.readdirSync(dir).filter(n => n.endsWith(".tgz")).sort();
       if (tarballs.length === 0) throw new Error(dir + " holds no packed tarball");
@@ -140,18 +149,29 @@ stage_from_source() {
         // <name minus @, / -> ->-<version>.tgz; read the real name from the
         // tarball instead of parsing the filename back into a package name.
         const abs = path.resolve(dir, name);
-        const { execFileSync } = require("node:child_process");
         const meta = JSON.parse(execFileSync("tar",
           ["-xzOf", abs, "package/package.json"], { encoding: "utf8" }));
-        deps[meta.name] = "file:" + abs;
+        const compatible = acceptsNpmPlatform(meta.os, process.platform) && acceptsNpmPlatform(meta.cpu, process.arch);
+        if (compatible) {
+          deps[meta.name] = "file:" + abs;
+          delete optDeps[meta.name];
+        } else {
+          optDeps[meta.name] = "file:" + abs;
+          delete deps[meta.name];
+        }
       }
     }
     const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
     pkg.dependencies = { ...(pkg.dependencies || {}), ...deps };
+    const optCount = Object.keys(optDeps).length;
+    if (optCount > 0 || pkg.optionalDependencies) {
+      pkg.optionalDependencies = { ...(pkg.optionalDependencies || {}), ...optDeps };
+    }
     fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
-    console.log(Object.keys(deps).length);
+    const depCount = Object.keys(deps).length;
+    console.log(`${depCount} packed packages as file: dependencies (${optCount} foreign-platform as optionalDependencies)`);
   ' "${dirs[@]}")" || return 1
-  echo "    staged $count packed packages as file: dependencies"
+  echo "    staged $summary"
 }
 
 if [ -n "$SOURCE_TREE" ]; then

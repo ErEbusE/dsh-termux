@@ -716,6 +716,72 @@ grep -qF '# dsh-termux' "$WL_HOME/.bashrc" || fail "wire-launcher.sh .bashrc mis
 grep -qF 'case ":$PATH:" in' "$WL_HOME/.bashrc" || fail "wire-launcher.sh .bashrc missing conditional PATH guard"
 echo "OK: scripts/wire-launcher.sh exits 0 under DSH_ASSUME_YES=1 without launching dsh web"
 
+# --- 10c. scripts/staging.sh install -p / -r (tarball & mutual exclusion) ---
+SP_PROD="$TMP/sp-prod-dsh"
+SP_HOME="$TMP/sp-staging-dsh"
+SP_RT="$TMP/sp-runtime"
+SP_BIN="$TMP/sp-bin"
+mkdir -p "$SP_PROD" "$SP_BIN"
+printf 'secret: ok\n' > "$SP_PROD/.credentials.yaml"
+printf 'prod-only: true\n' > "$SP_PROD/settings.yaml"
+printf 'keep-prod-dsh-sentinel\n' > "$SP_BIN/dsh"
+
+PATH="$M_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_PROD_HOME="$SP_PROD" DSH_STAGING_HOME="$SP_HOME" \
+  DSH_STAGING_DIR="$SP_RT" DSH_BIN_DIR="$SP_BIN" \
+  bash "$REPO/scripts/staging.sh" install -p "$M_TAR" -y >/dev/null
+[ -x "$SP_RT/bin/dsh-staging" ] || fail "staging.sh install -p did not create wrapper"
+grep -qF "export DSH_HOME=\"$SP_HOME\"" "$SP_RT/bin/dsh-staging" \
+  || fail "staging.sh install -p wrapper does not hard-pin DSH_HOME"
+[ -L "$SP_BIN/dsh-staging" ] && [ "$(readlink "$SP_BIN/dsh-staging")" = "$SP_RT/bin/dsh-staging" ] \
+  || fail "staging.sh install -p symlink mismatch"
+[ "$(cat "$SP_BIN/dsh")" = "keep-prod-dsh-sentinel" ] \
+  || fail "staging.sh install -p touched production bin/dsh!"
+[ -f "$SP_HOME/.credentials.yaml" ] && [ ! -L "$SP_HOME/.credentials.yaml" ] \
+  || fail "staging.sh install -p must copy (not symlink) .credentials.yaml"
+sp_mode="$(stat -c '%a' "$SP_HOME/.credentials.yaml" 2>/dev/null || stat -f '%Lp' "$SP_HOME/.credentials.yaml")"
+[ "$sp_mode" = "600" ] || fail "staging.sh install -p .credentials.yaml mode should be 600, got $sp_mode"
+[ ! -e "$SP_HOME/settings.yaml" ] || fail "staging.sh install -p must NOT copy settings.yaml"
+
+for bad_args in "-p $M_TAR -t alpha" "-p $M_TAR -r v1" "-r v1 -v 0.3.0"; do
+  sp_rc=0
+  # shellcheck disable=SC2086
+  bash "$REPO/scripts/staging.sh" install $bad_args >/dev/null 2>&1 || sp_rc=$?
+  [ "$sp_rc" = "2" ] || fail "staging.sh install $bad_args expected rc=2, got $sp_rc"
+done
+echo "OK: scripts/staging.sh install -p / -r (isolated tarball install + mutual exclusion)"
+
+# --- 10d. stage_from_source() filters foreign-platform tarballs -------------
+SFS_TREE="$TMP/sfs-tree"
+SFS_APP="$TMP/sfs-app"
+mkdir -p "$SFS_TREE/dist/npm" "$SFS_TREE/dist/npm-vendor" "$SFS_APP" \
+  "$SFS_TREE/pkg-univ/package" "$SFS_TREE/pkg-foreign/package"
+printf '{"name":"@deepseek-ai/dsh-univ","version":"0.0.1"}\n' > "$SFS_TREE/pkg-univ/package/package.json"
+printf '{"name":"@deepseek-ai/dsh-foreign","version":"0.0.1","os":["plan9"]}\n' > "$SFS_TREE/pkg-foreign/package/package.json"
+tar -czf "$SFS_TREE/dist/npm/dsh-univ-0.0.1.tgz" -C "$SFS_TREE/pkg-univ" package
+tar -czf "$SFS_TREE/dist/npm-vendor/dsh-foreign-0.0.1.tgz" -C "$SFS_TREE/pkg-foreign" package
+printf '{"name":"consumer","version":"0.0.0"}\n' > "$SFS_APP/package.json"
+
+(
+  cd "$SFS_APP"
+  # shellcheck disable=SC2034  # consumed inside eval'd stage_from_source
+  NODE_BIN="$(command -v node)"
+  SFS_FN="$(sed -n '/^stage_from_source() {/,/^}/p' "$REPO/packaging/build-runtime.sh")"
+  eval "$SFS_FN"
+  stage_from_source "$SFS_TREE" >/dev/null
+)
+python3 - "$SFS_APP/package.json" <<'PY' || fail "stage_from_source platform filter check failed"
+import json, sys
+pkg = json.load(open(sys.argv[1]))
+deps = pkg.get("dependencies", {})
+opt = pkg.get("optionalDependencies", {})
+assert "@deepseek-ai/dsh-univ" in deps, f"universal pkg missing from dependencies: {pkg}"
+assert "@deepseek-ai/dsh-univ" not in opt, f"universal pkg leaked into optionalDependencies: {pkg}"
+assert "@deepseek-ai/dsh-foreign" in opt, f"foreign pkg missing from optionalDependencies: {pkg}"
+assert "@deepseek-ai/dsh-foreign" not in deps, f"foreign pkg leaked into dependencies: {pkg}"
+PY
+echo "OK: stage_from_source() routes foreign-platform tarballs to optionalDependencies"
+
 # --- 11. scripts/update.sh offline mock E2E (check, patches, floor guard) ----
 U_RT="$TMP/upd-rt"
 U_FROM="$TMP/upd-from"
