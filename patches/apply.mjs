@@ -5,6 +5,7 @@
 //   node patches/apply.mjs reverse <work_dir>
 //   node patches/apply.mjs verify <work_dir>
 //   node patches/apply.mjs list
+//   node patches/apply.mjs unmanifested <work_dir>
 //   node patches/apply.mjs check-rules
 
 import { execFileSync } from "node:child_process";
@@ -21,6 +22,7 @@ const RULES_PATH = path.resolve(process.env.DSH_PATCH_RULES || path.join(SELF_DI
 const { PATCH_RULES, GLOBAL_INVARIANTS = [] } = await import(pathToFileURL(RULES_PATH).href);
 
 const sha256 = (buf) => createHash("sha256").update(buf).digest("hex");
+const hasLegacyPatchMarkers = (text) => text.includes("dsh-termux-") || text.includes("platformLinkDenied");
 const pkgRoot = (workDir) => path.join(workDir, "node_modules", "@deepseek-ai");
 const stateDir = (workDir) => path.join(workDir, STATE_DIRNAME);
 const manifestPath = (workDir) => path.join(stateDir(workDir), "manifest.json");
@@ -132,7 +134,7 @@ function applyAll(workDir) {
       pristine.set(rel, { abs, buf: bakBuf, sha: entry.pristineSha256, diskBuf, diskSha, backupRel: entry.backupRel });
     } else {
       const text = diskBuf.toString("utf8");
-      if (text.includes("dsh-termux-")) {
+      if (hasLegacyPatchMarkers(text)) {
         console.error(`    !! ${rel} appears already patched without a matching manifest.`);
         console.error("       Reinstall pristine packages first (e.g. dsh update -v <version> -y).");
         return 1;
@@ -330,11 +332,39 @@ function verifyAll(workDir) {
   return ok ? 0 : 1;
 }
 
+function listUnmanifested(workDir) {
+  const root = pkgRoot(workDir);
+  const sDir = stateDir(workDir);
+  const oldManifest = loadManifest(workDir);
+  const pkgs = new Set();
+  for (const rel of uniqueTargets()) {
+    const abs = path.join(root, rel);
+    if (!fs.existsSync(abs)) continue;
+    const diskBuf = fs.readFileSync(abs);
+    const diskSha = sha256(diskBuf);
+    const entry = oldManifest.files[rel];
+    const hasValidManifest = Boolean(
+      entry &&
+      diskSha === entry.patchedSha256 &&
+      entry.backupRel &&
+      fs.existsSync(path.join(sDir, entry.backupRel)) &&
+      sha256(fs.readFileSync(path.join(sDir, entry.backupRel))) === entry.pristineSha256,
+    );
+    if (!hasValidManifest && hasLegacyPatchMarkers(diskBuf.toString("utf8"))) {
+      pkgs.add(rel.split("/")[0]);
+    }
+  }
+  for (const pkg of [...pkgs].sort()) console.log(pkg);
+  return 0;
+}
+
 const [cmd, arg] = process.argv.slice(2);
 if (cmd === "check-rules") {
   checkRules();
 } else if (cmd === "list") {
   for (const rel of uniqueTargets()) console.log(rel);
+} else if (cmd === "unmanifested" && arg) {
+  process.exitCode = listUnmanifested(path.resolve(arg));
 } else if (cmd === "apply" && arg) {
   process.exitCode = applyAll(path.resolve(arg));
 } else if (cmd === "reverse" && arg) {
@@ -342,6 +372,6 @@ if (cmd === "check-rules") {
 } else if (cmd === "verify" && arg) {
   process.exitCode = verifyAll(path.resolve(arg));
 } else {
-  console.error("Usage: node patches/apply.mjs <apply|reverse|verify|list|check-rules> [work_dir]");
+  console.error("Usage: node patches/apply.mjs <apply|reverse|verify|unmanifested|list|check-rules> [work_dir]");
   process.exitCode = 2;
 }

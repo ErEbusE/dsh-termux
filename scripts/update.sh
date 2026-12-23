@@ -771,7 +771,11 @@ cmd_patches() {
     _apply_refreshed_patch_set; then
     ui_err "Patches" "Failed to apply refreshed patch set."
     dump_log_on_error "$work/apply.log"
-    ui_hint "See PATCHES.md to update any drifted rule."
+    if grep -qF 'appears already patched without a matching manifest' "$work/apply.log" 2>/dev/null; then
+      ui_hint "Legacy v2 patches detected without a v3 manifest. Run '${DSH_CMD_NAME:-dsh} update -v $(local_dsh_version) -y' (or '-t alpha -y') to refresh pristine packages."
+    else
+      ui_hint "See PATCHES.md to update any drifted rule."
+    fi
     exit 1
   fi
   patch_summary="$(dsh_summarize_patch_log "$work/apply.log")"
@@ -1166,9 +1170,31 @@ cmd_dsh() {
     exit 1
   fi
 
+  local unmanifested_pkgs="" unmanifested_bak="" pkg bak_pkg pkg_name
+  unmanifested_pkgs="$(dsh_list_unmanifested_packages "$APP_DIR" "$PATCHES_DIR" 2>/dev/null || true)"
+  if [ -n "$unmanifested_pkgs" ]; then
+    unmanifested_bak="$work/unmanifested-bak"
+    mkdir -p "$unmanifested_bak"
+    while IFS= read -r pkg; do
+      [ -n "$pkg" ] || continue
+      if [ -d "$APP_DIR/node_modules/@deepseek-ai/$pkg" ]; then
+        mv "$APP_DIR/node_modules/@deepseek-ai/$pkg" "$unmanifested_bak/$pkg"
+      fi
+    done <<< "$unmanifested_pkgs"
+    ui_info "Migrate" "refreshing legacy-patched packages for v3 patch manifest"
+  fi
+
   cd "$APP_DIR"
   if ! run_with_spinner "Installing @deepseek-ai/dsh@${target_ver} ..." "$work/npm.log" \
     run_glibc_node "$NODE_BIN" "$NPM_CLI" install "@deepseek-ai/dsh@${target_ver}" --ignore-scripts --no-audit --no-fund; then
+    if [ -n "$unmanifested_bak" ] && [ -d "$unmanifested_bak" ]; then
+      for bak_pkg in "$unmanifested_bak"/*; do
+        [ -e "$bak_pkg" ] || continue
+        pkg_name="$(basename "$bak_pkg")"
+        rm -rf "$APP_DIR/node_modules/@deepseek-ai/$pkg_name"
+        mv "$bak_pkg" "$APP_DIR/node_modules/@deepseek-ai/$pkg_name" 2>/dev/null || true
+      done
+    fi
     ui_err "Install" "npm install failed for @deepseek-ai/dsh@${target_ver}."
     dump_log_on_error "$work/npm.log"
     if grep -qE 'EIDLETIMEOUT|ETIMEDOUT|ECONNRESET' "$work/npm.log" 2>/dev/null; then

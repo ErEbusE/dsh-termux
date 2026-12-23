@@ -78,6 +78,11 @@ dsh_verify_patch_set() {
   _dsh_run_patch_engine "$1" "$2" verify
 }
 
+# dsh_list_unmanifested_packages <work_dir> <patches_dir>
+dsh_list_unmanifested_packages() {
+  _dsh_run_patch_engine "$1" "$2" unmanifested
+}
+
 # dsh_summarize_patch_log <logfile>
 # Preserves the exact log tokens scanned by v2.2.1's parent shell during upgrade.
 dsh_summarize_patch_log() {

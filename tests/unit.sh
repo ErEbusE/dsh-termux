@@ -1458,5 +1458,78 @@ while IFS= read -r e; do
   [ -f "$PS_STAGE/patches/${e%%:*}" ] || fail "v2.2.1 compat: missing ${e%%:*}"
 done <<< "$compat_entries"
 
+# (h) Legacy v2 unmanifested-package self-healing in update.sh (success + rollback on npm failure)
+U_LEG_RT="$TMP/upd-legacy-ok"
+rm -rf "$U_LEG_RT"
+cp -R "$U_RT" "$U_LEG_RT"
+rm -rf "$U_LEG_RT/app/.dsh-termux-patches"
+printf 'const x = 1; // dsh-termux-legacy-marker\n' > "$U_LEG_RT/app/node_modules/@deepseek-ai/dsh-mock/lib/index.js"
+leg_list="$(node "$U_LEG_RT/patches/apply.mjs" unmanifested "$U_LEG_RT/app")"
+[ "$leg_list" = "dsh-mock" ] || fail "unmanifested detector returned '$leg_list', expected 'dsh-mock'"
+cat > "$U_LEG_RT/node/bin/node" <<'LEGNODE'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+  echo "v24.23.0"
+elif [ "${1:-}" = "--expose-internals" ]; then
+  echo "0.3.0-rc.4"
+elif [ "${1:-}" = "-e" ]; then
+  if [ "$#" -ge 4 ]; then
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=d.get(sys.argv[2]); print(v) if isinstance(v,str) else None' "$3" "$4"
+  else
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); [print(f"{k}\t{v}") for k,v in d.items()]' "$3"
+  fi
+elif [ "${2:-}" = "view" ]; then
+  printf '{"latest":"0.3.0-rc.4"}\n'
+elif [ "${2:-}" = "install" ]; then
+  if [ -e "node_modules/@deepseek-ai/dsh-mock" ]; then
+    echo "FAIL: legacy dsh-mock was not moved aside before npm install" >&2
+    exit 1
+  fi
+  mkdir -p "node_modules/@deepseek-ai/dsh-mock/lib"
+  printf 'const x = 1;\n' > "node_modules/@deepseek-ai/dsh-mock/lib/index.js"
+fi
+LEGNODE
+chmod +x "$U_LEG_RT/node/bin/node"
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_LEG_RT" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_LEG_RT/scripts/update.sh" -v 0.3.0-rc.4 -y >/dev/null
+[ -f "$U_LEG_RT/app/.dsh-termux-patches/manifest.json" ] \
+  || fail "legacy upgrade did not write v3 manifest.json"
+[ -z "$(node "$U_LEG_RT/patches/apply.mjs" unmanifested "$U_LEG_RT/app")" ] \
+  || fail "unmanifested packages remain after legacy upgrade"
+
+U_LEG_RT_FAIL="$TMP/upd-legacy-fail"
+rm -rf "$U_LEG_RT_FAIL"
+cp -R "$U_RT" "$U_LEG_RT_FAIL"
+rm -rf "$U_LEG_RT_FAIL/app/.dsh-termux-patches"
+printf 'const x = 1; // dsh-termux-legacy-rollback\n' > "$U_LEG_RT_FAIL/app/node_modules/@deepseek-ai/dsh-mock/lib/index.js"
+cat > "$U_LEG_RT_FAIL/node/bin/node" <<'LEGFAIL'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+  echo "v24.23.0"
+elif [ "${1:-}" = "--expose-internals" ]; then
+  echo "0.3.0-rc.4"
+elif [ "${1:-}" = "-e" ]; then
+  if [ "$#" -ge 4 ]; then
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); v=d.get(sys.argv[2]); print(v) if isinstance(v,str) else None' "$3" "$4"
+  else
+    python3 -c 'import json,sys; d=json.loads(sys.argv[1]); [print(f"{k}\t{v}") for k,v in d.items()]' "$3"
+  fi
+elif [ "${2:-}" = "view" ]; then
+  printf '{"latest":"0.3.0-rc.4"}\n'
+elif [ "${2:-}" = "install" ]; then
+  echo "mock npm failure" >&2
+  exit 1
+fi
+LEGFAIL
+chmod +x "$U_LEG_RT_FAIL/node/bin/node"
+leg_fail_rc=0
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_LEG_RT_FAIL" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_LEG_RT_FAIL/scripts/update.sh" -v 0.3.0-rc.4 -y >/dev/null 2>&1 || leg_fail_rc=$?
+[ "$leg_fail_rc" -ne 0 ] || fail "legacy upgrade should fail when npm install fails"
+grep -qF 'dsh-termux-legacy-rollback' "$U_LEG_RT_FAIL/app/node_modules/@deepseek-ai/dsh-mock/lib/index.js" \
+  || fail "failed npm install did not restore backed-up legacy package"
+
 unset DSH_PATCH_NODE
 echo "OK: scripts/update.sh offline mock E2E (check read-only, Node patch engine, atomic self-update, TTY reload, downgrade guard, v2.2.1 bridge, node SHA-256/auto-upgrade, floor guard, staging isolation, TTY help & errors)"
