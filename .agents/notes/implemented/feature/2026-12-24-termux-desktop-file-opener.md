@@ -42,5 +42,6 @@ Status: implemented
 - **收益**：`dsh web` 交付卡片、侧边栏预览与工作区菜单在 Termux 上原生支持外部应用打开、应用选择器、系统分享和文件管理器目录定位，且不影响普通无头 Linux 主机。
 - **已知前提与限制**：
   - 用户从手机浏览器点击外部打开时，Termux 位于后台；Android 10+ 需为 Termux 授予「显示在其他应用上层（悬浮窗）」（`SYSTEM_ALERT_WINDOW`）权限，否则系统会静默拦截拉起外部 App。
+  - 外部应用读取 `TermuxContentProvider` 分享出的文件还需在 `~/.termux/termux.properties` 中开启 `allow-external-apps = true` 并执行 `termux-reload-settings`（尊重 Termux 安全默认，安装/更新脚本不自动修改该文件，仅在文档与测试清单中明确说明）。
   - `openTermuxDirectory()` 仅针对 `$HOME` 和 `/storage/emulated/0`（`/sdcard`）构造 `DocumentsProvider` URI，其余路径自动回退 `termux-open`。
   - 当前按用户确认先部署到 `dsh-staging` 供真机实测，尚未提升 `VERSION` 或发布 `v3.1.0`。

@@ -71,7 +71,9 @@
   - `openNativeFileApplication()` / `openNativePathWithIntent()` 调用 `termux-open --view` / `--view --chooser` / `--send`。
   - `revealNativePath()` 与目录打开通过 `am start` 拉起 `com.termux.documents`（Termux `$HOME` 下）或 `com.android.externalstorage.documents`（`/storage/emulated/0`、`/sdcard` 下）对应 `vnd.android.document/directory`；其余目录或 `am` 失败时回退 `termux-open`。
 - `open-in-app-termux-filemanager`（`dsh-host-open-in-app/lib/index.js`，条件应用）：在 Termux 下将工作区 `filemanager`（`xdg-open`）启动路由到 `runShellOpen()` → `openNativePath()`，使目录打开同样走 `DocumentsProvider`。
-- **Android 10+ 权限前提**：`dsh web` 运行在后台 Termux 进程中，用户从浏览器点击外部打开时需在系统设置中授予 Termux「显示在其他应用上层（悬浮窗）」（`SYSTEM_ALERT_WINDOW`）权限，否则系统会拦截后台拉起外部 App。
+- **Android / Termux 权限前提**（脚本不自动改动用户配置）：
+  - 在系统设置中授予 Termux「显示在其他应用上层（悬浮窗）」（`SYSTEM_ALERT_WINDOW`），避免 Android 10+ 拦截后台拉起外部 App。
+  - 在 `~/.termux/termux.properties` 中设置 `allow-external-apps = true` 并执行 `termux-reload-settings`，允许外部应用读取 `TermuxContentProvider` 分享出的文件。
 
 ---
 

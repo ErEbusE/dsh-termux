@@ -118,8 +118,8 @@ rm -rf ~/.local/opt/dsh-termux
   ```
 - **启动 `dsh web` 没自动打开浏览器？**
   请确保启动时 Termux 处于前台，或手动打开终端打印的 URL；也可使用 `dsh web --no-open`。
-- **在浏览器中点击外部打开文件/文件夹没反应？**
-  `dsh web` 在后台 Termux 中运行，Android 10+ 会拦截后台应用拉起外部 App；请在系统设置中为 Termux 开启「**显示在其他应用上层（悬浮窗）**」（`SYSTEM_ALERT_WINDOW`）权限。
+- **在浏览器中点击外部打开文件/文件夹没反应，或提示 `TermuxContentProvider requires allow-external-apps`？**
+  需要两项 Termux 授权（本项目不会自动修改你的系统配置）：① 在系统设置中为 Termux 开启「**显示在其他应用上层（悬浮窗）**」（`SYSTEM_ALERT_WINDOW`），否则 Android 10+ 会拦截后台拉起外部 App；② 在 `~/.termux/termux.properties` 中取消注释 `allow-external-apps = true` 并执行 `termux-reload-settings`，允许外部应用读取 Termux 分享出的文件内容。
 - **更新时 `npm` 超时或报补丁无法应用？**
   弱网下遇 `EIDLETIMEOUT` / `ETIMEDOUT` 可限流并发重试：`npm_config_maxsockets=6 dsh update -y`；若提示补丁无法应用（version drift），说明上游新版改动了被补丁文件，请提交 [Issue](https://github.com/ErEbusE/dsh-termux/issues) 或参考 [PATCHES.md](PATCHES.md) 再生补丁。
 - **提示内置 Node.js 版本不满足要求？**
