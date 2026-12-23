@@ -78,8 +78,8 @@ if [ "$USE_COLOR" = "1" ]; then
 fi
 
 TERM_COLS="${COLUMNS:-}"
-if [ -z "$TERM_COLS" ] && [ -r /dev/tty ] && command -v stty >/dev/null 2>&1; then
-  TERM_COLS="$(stty size </dev/tty 2>/dev/null | awk '{print $2}' || true)"
+if [ -z "$TERM_COLS" ] && { [ -t 0 ] || [ -t 1 ] || [ -t 2 ]; } && [ -r /dev/tty ] && command -v stty >/dev/null 2>&1; then
+  TERM_COLS="$({ stty size </dev/tty; } 2>/dev/null | awk '{print $2}' || true)"
 fi
 if [ -z "$TERM_COLS" ] && command -v tput >/dev/null 2>&1; then
   TERM_COLS="$(tput cols 2>/dev/null || true)"
