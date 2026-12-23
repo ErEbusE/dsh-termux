@@ -76,8 +76,10 @@ echo "    arch        : $ARCH"
 
 # --- 1. Node ----------------------------------------------------------------
 fetch_node() {
-  local dl staged="$RUNTIME_DIR/node.new.$$"
-  dl="$(mktemp -d "${TMPDIR:-$RUNTIME_DIR}/dsh-node-dl.XXXXXXXX")"
+  local dl_root dl staged="$RUNTIME_DIR/node.new.$$"
+  dl_root="${TMPDIR:-$RUNTIME_DIR}"
+  mkdir -p "$dl_root" "$RUNTIME_DIR"
+  dl="$(mktemp -d "$dl_root/dsh-node-dl.XXXXXXXX")"
   echo "==> Downloading & verifying Node.js ${NODE_VERSION} (linux-arm64) ..."
   if ! dsh_download_and_verify_node "$NODE_VERSION" "$dl"; then
     rm -rf "$dl"
