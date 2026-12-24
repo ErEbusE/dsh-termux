@@ -80,4 +80,4 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 - 提交信息使用英文 conventional 前缀（`feat` / `fix` / `refactor` / `docs` / `ci`）。
 - 非平凡的代码/架构/流程变更须同步在 `.agents/notes/` 记录决策笔记（规范见 `.agents/notes/README.md`）。
 - 修改 `scripts/update.sh` 帮助文案时保持 `# help-begin` / `# help-end` 哨兵区块完整。
-- 提交 Pull Request 时请按 [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) 填写变更摘要、变更类型与验证清单，并在社区协作中遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。
+- 提交 Pull Request 时请按 [.github/PULL_REQUEST_TEMPLATE.md](.github/PULL_REQUEST_TEMPLATE.md) 填写变更摘要、变更类型与验证清单。
