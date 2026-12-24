@@ -367,15 +367,28 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     assert.deepEqual(calls.pop(), {
       command: "am",
       args: [
-        "start",
+        "startservice",
         "--user",
         "0",
+        "-n",
+        "com.termux/com.termux.app.RunCommandService",
         "-a",
-        "android.intent.action.VIEW",
-        "-d",
-        "content://com.termux.documents/document/%2Fdata%2Fdata%2Fcom.termux%2Ffiles%2Fhome%2Fproj",
-        "-t",
-        "vnd.android.document/directory",
+        "com.termux.RUN_COMMAND",
+        "--es",
+        "com.termux.RUN_COMMAND_PATH",
+        "/data/data/com.termux/files/usr/bin/bash",
+        "--es",
+        "com.termux.RUN_COMMAND_WORKDIR",
+        `${termuxHome}/proj`,
+        "--es",
+        "com.termux.RUN_COMMAND_LABEL",
+        "proj",
+        "--ez",
+        "com.termux.RUN_COMMAND_BACKGROUND",
+        "false",
+        "--es",
+        "com.termux.RUN_COMMAND_SESSION_ACTION",
+        "0",
       ],
     });
 
@@ -392,8 +405,65 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
         "content://com.android.externalstorage.documents/document/primary%3ADownload",
         "-t",
         "vnd.android.document/directory",
+        "-p",
+        "com.google.android.documentsui",
       ],
     });
+
+    // External storage fallback: google documentsui fails -> retry com.android.documentsui
+    {
+      const fbCalls = [];
+      const fbRun = async (command, args) => {
+        fbCalls.push({ command, args });
+        if (args.includes("com.google.android.documentsui")) throw new Error("google documentsui unavailable");
+        return { stdout: "", stderr: "" };
+      };
+      await nc.revealNativePath("/storage/emulated/0/Download/report.pdf", signal, { ...termuxInternals, run: fbRun });
+      assert.equal(fbCalls.length, 2, `expected 2 attempts on google docs fallback, got ${fbCalls.length}`);
+      assert.equal(fbCalls[0].args.at(-1), "com.google.android.documentsui");
+      assert.equal(fbCalls[1].args.at(-1), "com.android.documentsui");
+    }
+
+    // External storage fallback: both DocumentsUI packages fail -> Termux RunCommandService
+    {
+      const fbCalls = [];
+      const fbRun = async (command, args) => {
+        fbCalls.push({ command, args });
+        if (args[0] === "start" && args.includes("vnd.android.document/directory")) throw new Error("no documentsui");
+        return { stdout: "", stderr: "" };
+      };
+      await nc.revealNativePath("/storage/emulated/0/Download/report.pdf", signal, { ...termuxInternals, run: fbRun });
+      assert.equal(fbCalls.length, 3, `expected 3 attempts on full fallback, got ${fbCalls.length}`);
+      assert.equal(fbCalls[0].args.at(-1), "com.google.android.documentsui");
+      assert.equal(fbCalls[1].args.at(-1), "com.android.documentsui");
+      assert.deepEqual(fbCalls[2], {
+        command: "am",
+        args: [
+          "startservice",
+          "--user",
+          "0",
+          "-n",
+          "com.termux/com.termux.app.RunCommandService",
+          "-a",
+          "com.termux.RUN_COMMAND",
+          "--es",
+          "com.termux.RUN_COMMAND_PATH",
+          "/data/data/com.termux/files/usr/bin/bash",
+          "--es",
+          "com.termux.RUN_COMMAND_WORKDIR",
+          "/storage/emulated/0/Download",
+          "--es",
+          "com.termux.RUN_COMMAND_LABEL",
+          "Download",
+          "--ez",
+          "com.termux.RUN_COMMAND_BACKGROUND",
+          "false",
+          "--es",
+          "com.termux.RUN_COMMAND_SESSION_ACTION",
+          "0",
+        ],
+      });
+    }
 
     const realDir = path.join(tmpDir, "termux-dir-probe");
     fs.mkdirSync(realDir, { recursive: true });
@@ -402,21 +472,34 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     await nc.openNativePath(realDir, signal, {
       platform: "linux",
       osRelease: "6.1.0-android",
-      env: { TERMUX_VERSION: "0.119.0", HOME: tmpReal },
+      env: { TERMUX_VERSION: "0.119.0", HOME: tmpReal, SHELL: "/data/data/com.termux/files/usr/bin/zsh" },
       run: mockRun,
     });
     assert.deepEqual(calls.pop(), {
       command: "am",
       args: [
-        "start",
+        "startservice",
         "--user",
         "0",
+        "-n",
+        "com.termux/com.termux.app.RunCommandService",
         "-a",
-        "android.intent.action.VIEW",
-        "-d",
-        `content://com.termux.documents/document/${encodeURIComponent(realDirResolved)}`,
-        "-t",
-        "vnd.android.document/directory",
+        "com.termux.RUN_COMMAND",
+        "--es",
+        "com.termux.RUN_COMMAND_PATH",
+        "/data/data/com.termux/files/usr/bin/zsh",
+        "--es",
+        "com.termux.RUN_COMMAND_WORKDIR",
+        realDirResolved,
+        "--es",
+        "com.termux.RUN_COMMAND_LABEL",
+        "termux-dir-probe",
+        "--ez",
+        "com.termux.RUN_COMMAND_BACKGROUND",
+        "false",
+        "--es",
+        "com.termux.RUN_COMMAND_SESSION_ACTION",
+        "0",
       ],
     });
 
@@ -424,9 +507,11 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     if (fs.existsSync(oiaFile)) {
       const oiaSrc = fs.readFileSync(oiaFile, "utf8");
       assert.match(oiaSrc, /dsh-termux-open-in-app-filemanager/, "missing host-open-in-app filemanager marker");
+      assert.match(oiaSrc, /--dsh-termux-terminal/, "missing host-open-in-app terminal marker");
+      assert.match(oiaSrc, /com\.termux\.RUN_COMMAND/, "missing host-open-in-app RUN_COMMAND handoff");
       execFileSync(process.execPath, ["--check", oiaFile], { stdio: "pipe" });
     }
-    console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, DocumentsProvider reveal)");
+    console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, DocumentsUI/RunCommandService)");
   }
 }
 MJS
