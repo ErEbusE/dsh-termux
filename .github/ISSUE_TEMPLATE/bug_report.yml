@@ -1,0 +1,70 @@
+name: Bug 报告 / Bug Report
+description: 报告安装、更新、补丁适配或运行时遇到的明确故障
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！如果是日常使用疑问或轻量建议，也欢迎直接在 [置顶反馈帖 #41](https://github.com/ErEbusE/dsh-termux/issues/41) 评论。
+        > 请务必在提交前检查并**脱敏删除**日志/截图中的 API Key、Token、`~/.dsh/.credentials.yaml` 或 `.env` 等敏感凭据。
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 发生阶段 / Stage
+      options:
+        - 首次安装（install.sh / setup.sh）
+        - 日常更新（dsh update / node / patches）
+        - 启动或运行（dsh / dsh web）
+        - 外部打开 / 文件管理器 / 浏览器跳转
+        - 网络 / DNS / VPN 代理
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: env
+    attributes:
+      label: 环境与版本信息 / Environment
+      description: |
+        请在 Termux 中运行以下命令并粘贴输出（若尚未安装成功，贴第一行输出及安装方式即可）：
+        `sh -c 'echo "Termux: ${TERMUX_VERSION:-unknown} (${TERMUX_APP__APK_RELEASE:-${TERMUX_APK_RELEASE:-unknown}}) | Android: $(getprop ro.build.version.release 2>/dev/null || echo unknown) ($(uname -m))"' && dsh update check`
+      placeholder: |
+        Termux: 0.119.0-beta.3 (GITHUB) | Android: 15 (aarch64)
+        dsh-termux: v3.1.3
+        Node.js: v24.24.0
+        dsh: 0.4.0-alpha.1
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述与预期行为 / Description
+      description: 简述你遇到了什么问题，以及你原本期望发生什么。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to Reproduce
+      placeholder: |
+        1. 执行 ...
+        2. 点击 / 输入 ...
+        3. 出现报错 ...
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 报错日志或截图 / Logs & Screenshots
+      description: 可直接粘贴终端完整输出，或拖入截图（注意先去除敏感凭据）。
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认 / Checklist
+      options:
+        - label: 我已确认日志与截图中不包含 API Key、Token 等敏感信息
+          required: true
+        - label: 我使用的是 F-Droid 或 GitHub 版 Termux（非已停更的 Google Play 旧版），且已查阅过 README 常见问题

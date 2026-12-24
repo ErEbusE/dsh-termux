@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 💬 日常使用问题与改进建议（置顶反馈帖 #41）
+    url: https://github.com/ErEbusE/dsh-termux/issues/41
+    about: 轻量使用疑问、体验吐槽或小建议，欢迎直接在置顶反馈帖评论。
+  - name: 📖 常见问题（README FAQ）
+    url: https://github.com/ErEbusE/dsh-termux#常见问题
+    about: DNS/VPN 代理、浏览器拉起、外部文件管理器权限等常见问题解答。
+  - name: 🗣️ GitHub Discussions
+    url: https://github.com/ErEbusE/dsh-termux/discussions
+    about: 开放式讨论、使用经验分享与社区交流。
