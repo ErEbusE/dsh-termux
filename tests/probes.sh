@@ -503,13 +503,16 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       ],
     });
 
-    // TUI file manager discovery, file-selection args, comma escaping, and DSH_TERMUX_FILEMANAGER override
+    // TUI file manager discovery, return-to-browser wrapper, file-selection args, comma escaping, and overrides
     const mockBinDir = path.join(tmpDir, "mock-tui-bin");
     fs.mkdirSync(mockBinDir, { recursive: true });
     const mockYazi = path.join(mockBinDir, "yazi");
     const mockRanger = path.join(mockBinDir, "ranger");
-    fs.writeFileSync(mockYazi, "#!/bin/sh\n", { mode: 0o755 });
-    fs.writeFileSync(mockRanger, "#!/bin/sh\n", { mode: 0o755 });
+    const mockXplr = path.join(mockBinDir, "xplr");
+    const mockJoshuto = path.join(mockBinDir, "joshuto");
+    for (const bin of [mockYazi, mockRanger, mockXplr, mockJoshuto]) {
+      fs.writeFileSync(bin, "#!/bin/sh\n", { mode: 0o755 });
+    }
 
     const tuiInternals = {
       platform: "linux",
@@ -517,73 +520,82 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       env: { TERMUX_VERSION: "0.119.0", HOME: termuxHome, PATH: mockBinDir },
       run: mockRun,
     };
-    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, tuiInternals);
-    assert.deepEqual(calls.pop(), {
-      command: "am",
-      args: [
-        "startservice",
-        "--user",
-        "0",
-        "-n",
-        "com.termux/com.termux.app.RunCommandService",
-        "-a",
-        "com.termux.RUN_COMMAND",
-        "--es",
-        "com.termux.RUN_COMMAND_PATH",
-        mockYazi,
-        "--esa",
-        "com.termux.RUN_COMMAND_ARGUMENTS",
-        `${termuxHome}/proj/a\\,b.md`,
-        "--es",
-        "com.termux.RUN_COMMAND_WORKDIR",
-        `${termuxHome}/proj`,
-        "--es",
-        "com.termux.RUN_COMMAND_LABEL",
-        "yazi: proj",
-        "--ez",
-        "com.termux.RUN_COMMAND_BACKGROUND",
-        "false",
-        "--es",
-        "com.termux.RUN_COMMAND_SESSION_ACTION",
-        "0",
-      ],
-    });
+    const esaArgOf = (call) => {
+      const idx = call.args.indexOf("com.termux.RUN_COMMAND_ARGUMENTS");
+      assert.ok(idx > 0, `missing RUN_COMMAND_ARGUMENTS in ${JSON.stringify(call)}`);
+      return call.args[idx + 1];
+    };
+    const pathArgOf = (call) => {
+      const idx = call.args.indexOf("com.termux.RUN_COMMAND_PATH");
+      assert.ok(idx > 0, `missing RUN_COMMAND_PATH in ${JSON.stringify(call)}`);
+      return call.args[idx + 1];
+    };
+    const workdirArgOf = (call) => {
+      const idx = call.args.indexOf("com.termux.RUN_COMMAND_WORKDIR");
+      assert.ok(idx > 0, `missing RUN_COMMAND_WORKDIR in ${JSON.stringify(call)}`);
+      return call.args[idx + 1];
+    };
+    const labelArgOf = (call) => {
+      const idx = call.args.indexOf("com.termux.RUN_COMMAND_LABEL");
+      assert.ok(idx > 0, `missing RUN_COMMAND_LABEL in ${JSON.stringify(call)}`);
+      return call.args[idx + 1];
+    };
 
+    // 1. Default yazi reveal wraps in sh -c return-to-browser script and escapes comma in filename
+    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, tuiInternals);
+    {
+      const call = calls.pop();
+      assert.equal(call.command, "am");
+      assert.equal(pathArgOf(call), "/data/data/com.termux/files/usr/bin/sh");
+      assert.equal(workdirArgOf(call), `${termuxHome}/proj`);
+      assert.equal(labelArgOf(call), "yazi: proj");
+      const parts = esaArgOf(call).split(/(?<!\\),/);
+      assert.equal(parts[0], "-c");
+      assert.match(parts[1], /android\.intent\.category\.APP_BROWSER/);
+      assert.match(parts[1], /--activity-reorder-to-front --activity-single-top/);
+      assert.ok(!parts[1].includes(","), "return wrapper script must not contain commas");
+      execFileSync("sh", ["-n", "-c", parts[1]], { stdio: "pipe" });
+      assert.deepEqual(parts.slice(2), ["_", "0", "-", mockYazi, `${termuxHome}/proj/a\\,b.md`]);
+    }
+
+    // 2. xplr + explicit DSH_TERMUX_RETURN_BROWSER package
     await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, {
       ...tuiInternals,
-      env: { ...tuiInternals.env, DSH_TERMUX_FILEMANAGER: "ranger" },
+      env: { ...tuiInternals.env, DSH_TERMUX_FILEMANAGER: "xplr", DSH_TERMUX_RETURN_BROWSER: "com.microsoft.emmx" },
     });
-    assert.deepEqual(calls.pop(), {
-      command: "am",
-      args: [
-        "startservice",
-        "--user",
-        "0",
-        "-n",
-        "com.termux/com.termux.app.RunCommandService",
-        "-a",
-        "com.termux.RUN_COMMAND",
-        "--es",
-        "com.termux.RUN_COMMAND_PATH",
-        mockRanger,
-        "--esa",
-        "com.termux.RUN_COMMAND_ARGUMENTS",
-        `--selectfile=${termuxHome}/proj/a\\,b.md`,
-        "--es",
-        "com.termux.RUN_COMMAND_WORKDIR",
-        `${termuxHome}/proj`,
-        "--es",
-        "com.termux.RUN_COMMAND_LABEL",
-        "ranger: proj",
-        "--ez",
-        "com.termux.RUN_COMMAND_BACKGROUND",
-        "false",
-        "--es",
-        "com.termux.RUN_COMMAND_SESSION_ACTION",
-        "0",
-      ],
-    });
+    {
+      const call = calls.pop();
+      assert.equal(pathArgOf(call), "/data/data/com.termux/files/usr/bin/sh");
+      assert.equal(labelArgOf(call), "xplr: proj");
+      const parts = esaArgOf(call).split(/(?<!\\),/);
+      assert.deepEqual(parts.slice(2), ["_", "0", "com.microsoft.emmx", mockXplr, "--force-focus", `${termuxHome}/proj/a\\,b.md`]);
+    }
 
+    // 3. joshuto + DSH_TERMUX_RETURN_BROWSER=none launches directly
+    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, {
+      ...tuiInternals,
+      env: { ...tuiInternals.env, DSH_TERMUX_FILEMANAGER: "joshuto", DSH_TERMUX_RETURN_BROWSER: "none" },
+    });
+    {
+      const call = calls.pop();
+      assert.equal(pathArgOf(call), mockJoshuto);
+      assert.equal(labelArgOf(call), "joshuto: proj");
+      assert.equal(esaArgOf(call), `${termuxHome}/proj/a\\,b.md`);
+    }
+
+    // 4. ranger + DSH_TERMUX_RETURN_BROWSER=none launches directly with --selectfile=
+    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, {
+      ...tuiInternals,
+      env: { ...tuiInternals.env, DSH_TERMUX_FILEMANAGER: "ranger", DSH_TERMUX_RETURN_BROWSER: "none" },
+    });
+    {
+      const call = calls.pop();
+      assert.equal(pathArgOf(call), mockRanger);
+      assert.equal(labelArgOf(call), "ranger: proj");
+      assert.equal(esaArgOf(call), `--selectfile=${termuxHome}/proj/a\\,b.md`);
+    }
+
+    // 5. DSH_TERMUX_FILEMANAGER=none falls back to bash directly (no return-to-browser wrapper)
     await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, {
       ...tuiInternals,
       env: { ...tuiInternals.env, DSH_TERMUX_FILEMANAGER: "none" },
@@ -616,39 +628,21 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       ],
     });
 
+    // 6. openNativePath(realDir) wraps yazi in return-to-browser script with no extra file arg
     await nc.openNativePath(realDir, signal, {
       platform: "linux",
       osRelease: "6.1.0-android",
       env: { TERMUX_VERSION: "0.119.0", HOME: tmpReal, PATH: mockBinDir },
       run: mockRun,
     });
-    assert.deepEqual(calls.pop(), {
-      command: "am",
-      args: [
-        "startservice",
-        "--user",
-        "0",
-        "-n",
-        "com.termux/com.termux.app.RunCommandService",
-        "-a",
-        "com.termux.RUN_COMMAND",
-        "--es",
-        "com.termux.RUN_COMMAND_PATH",
-        mockYazi,
-        "--es",
-        "com.termux.RUN_COMMAND_WORKDIR",
-        realDirResolved,
-        "--es",
-        "com.termux.RUN_COMMAND_LABEL",
-        "yazi: termux-dir-probe",
-        "--ez",
-        "com.termux.RUN_COMMAND_BACKGROUND",
-        "false",
-        "--es",
-        "com.termux.RUN_COMMAND_SESSION_ACTION",
-        "0",
-      ],
-    });
+    {
+      const call = calls.pop();
+      assert.equal(pathArgOf(call), "/data/data/com.termux/files/usr/bin/sh");
+      assert.equal(workdirArgOf(call), realDirResolved);
+      assert.equal(labelArgOf(call), "yazi: termux-dir-probe");
+      const parts = esaArgOf(call).split(/(?<!\\),/);
+      assert.deepEqual(parts.slice(2), ["_", "0", "-", mockYazi]);
+    }
 
     const oiaFile = path.join(workDir, "node_modules/@deepseek-ai/dsh-host-open-in-app/lib/index.js");
     if (fs.existsSync(oiaFile)) {
@@ -657,10 +651,14 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       assert.match(oiaSrc, /--dsh-termux-filemanager/, "missing host-open-in-app filemanager gating marker");
       assert.match(oiaSrc, /--dsh-termux-terminal/, "missing host-open-in-app terminal marker");
       assert.match(oiaSrc, /DSH_TERMUX_FILEMANAGER/, "missing host-open-in-app DSH_TERMUX_FILEMANAGER override");
+      assert.match(oiaSrc, /DSH_TERMUX_RETURN_BROWSER/, "missing host-open-in-app DSH_TERMUX_RETURN_BROWSER override");
+      assert.match(oiaSrc, /android\.intent\.category\.APP_BROWSER/, "missing host-open-in-app APP_BROWSER return");
+      assert.match(oiaSrc, /joshuto/, "missing host-open-in-app joshuto support");
+      assert.match(oiaSrc, /clifm/, "missing host-open-in-app clifm support");
       assert.match(oiaSrc, /com\.termux\.RUN_COMMAND/, "missing host-open-in-app RUN_COMMAND handoff");
       execFileSync(process.execPath, ["--check", oiaFile], { stdio: "pipe" });
     }
-    console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, TUI file managers, DocumentsUI/RunCommandService)");
+    console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, TUI file managers + browser return, DocumentsUI/RunCommandService)");
   }
 }
 MJS

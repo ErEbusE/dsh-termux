@@ -19,7 +19,7 @@
 | 6 | 辅助子进程与 `dsoffice` 执行失败 / 参数被拆词 | `grun` 使 `process.execPath` 指向 `ld.so`；`0.2.3+` 新增动态 glibc ELF `dsoffice` | `patchelf --set-interpreter` 指向 Termux glibc loader 并直执 | [lib/common.sh](lib/common.sh) |
 | 7 | `dsh web` 找不到浏览器 | `process.platform === "linux"` 触发 freedesktop `xdg-open`，Android 无桌面环境 | 包装器将 `$BROWSER` 指向 `bin/dsh-open`（URL 走 `termux-open-url`，文件走 `termux-open`） | [lib/common.sh](lib/common.sh) |
 | 8 | 缺少独立更新入口 | Release 安装不含仓库目录 | 包装器拦截首参数 `dsh update` 转交内置 `scripts/update.sh` | [lib/common.sh](lib/common.sh) |
-| 9 | `dsh web` 交付卡片提示「此主机没有可用的桌面」，无法外部打开文件/文件夹 | 上游 `canOpenNativePath()` 在 Linux 仅认 `WSL`/`DISPLAY`/`WAYLAND_DISPLAY`，且缺少 `.desktop`/`gio` 关联与目录打开能力 | 文件打开返回 3 项 `termux-open` 原生动作；「在应用中打开」始终提供「终端」，仅当检测到已安装的 TUI 文件管理器（如 `yazi`）时才显示「文件管理器」；「显示文件位置」优先用 TUI 定位选中文件，否则 `/sdcard` 走系统 `DocumentsUI`、`$HOME` 等回退 Termux 会话 | `native-command-termux-desktop`、`open-in-app-termux-filemanager` |
+| 9 | `dsh web` 交付卡片提示「此主机没有可用的桌面」，无法外部打开文件/文件夹 | 上游 `canOpenNativePath()` 在 Linux 仅认 `WSL`/`DISPLAY`/`WAYLAND_DISPLAY`，且缺少 `.desktop`/`gio` 关联与目录打开能力 | 文件打开返回 3 项 `termux-open` 原生动作；「在应用中打开」始终提供「终端」，仅当检测到 15 款常见 TUI 文件管理器（如 `yazi`/`joshuto`/`xplr`/`clifm`）时才显示「文件管理器」且正常退出（`q`）自动切回浏览器；「显示文件位置」优先用 TUI 高亮定位文件，否则 `/sdcard` 走系统 `DocumentsUI`、`$HOME` 等回退 Termux 会话 | `native-command-termux-desktop`、`open-in-app-termux-filemanager` |
 | 10 | `dsh web` 中 Agent 或侧边栏终端执行 `date` 及 Node `Date`/`Intl` 显示 UTC 而非设备本地时区 | 启动器曾将 `glibc/bin` 前置在 `PATH` 覆盖了 Termux bionic `date`（glibc 缺少 `localtime`/`zoneinfo`）；且 glibc Node 不读取 Android `persist.sys.timezone` | 将 `glibc/bin` 改为追加到 `PATH` 末尾，并在未设置 `$TZ` 时从 `getprop persist.sys.timezone` 注入 IANA 时区 | [lib/common.sh](lib/common.sh) |
 
 ---
@@ -71,11 +71,14 @@
   - `queryFileApplications()` 直接返回 `termux:open`（`Android`，默认）、`termux:chooser`（`Android · Choose app`）、`termux:share`（`Android · Share`），避免调用不存在的 Linux `.desktop` / `gio mime`。
   - `openNativeFileApplication()` / `openNativePathWithIntent()` 调用 `termux-open --view` / `--view --chooser` / `--send`；对 `openNativeTextFile()`（`intent === "text-editor"`，如设置页打开 `cordis.patch.yml`）以及 Android `MimeTypeMap` 未映射或误判的常见配置/代码文件（如 `.yml`/`.yaml`/`.toml`/`.json`/`.ts`/`.sh`/`Makefile` 等）自动附带 `--content-type text/plain`，避免回落为 `application/octet-stream` 或 `video/mp2ts`。
   - `revealNativePath()` 与目录打开：
-    - **优先使用已安装的 Termux TUI 文件管理器**（探测顺序：`yazi` → `lf` → `ranger` → `vifm` → `nnn` → `mc` → `spf` → `broot` → `xplr`；支持环境变量 `DSH_TERMUX_FILEMANAGER` 指定名称/绝对路径，或设为 `none`/`false`/`0` 禁用）。通过 `am startservice` 调用 `com.termux/com.termux.app.RunCommandService` 直接拉起 TUI 进程（按 `q` 退出即结束临时会话），并对支持参数定位的 `yazi`/`lf`/`ranger`/`vifm`/`nnn` 传入目标文件路径实现精准高亮选中（`--esa` 参数会自动转义 `,` 为 `\,`）。
+    - **优先使用已安装的 Termux TUI 文件管理器（15 款）**：
+      - 支持精准高亮选中目标文件（7 款）：`yazi`、`lf`、`ranger`（`--selectfile=`）、`vifm`（`--select`）、`nnn`、`joshuto`、`xplr`（`--force-focus`）。
+      - 目录级打开（8 款）：`mc`、`spf`（superfile）、`broot`、`clifm`、`walk`、`fff`、`fm`、`cfm`。
+      - 支持环境变量 `DSH_TERMUX_FILEMANAGER` 指定名称/绝对路径，或设为 `none`/`false`/`0` 禁用。通过 `am startservice` 调用 `com.termux/com.termux.app.RunCommandService` 经 `$PREFIX/bin/sh -c` 包裹运行 TUI（`--esa` 自动转义 `,` 为 `\,`）：按 `q` 正常退出（退出码 `0`）后自动执行 `am start -a android.intent.action.MAIN -c android.intent.category.APP_BROWSER --activity-reorder-to-front --activity-single-top` 切回浏览器原标签页并关闭临时会话；异常退出（非 `0`）留在 Termux 查看错误。支持 `DSH_TERMUX_RETURN_BROWSER` 指定非默认浏览器包名（走 `CATEGORY_LAUNCHER -p <pkg>`）或设为 `none`/`false`/`0` 关闭自动返回。
     - **未安装 TUI 文件管理器时的回退**：共享存储（`/storage/emulated/0`、`/sdcard`）显式指定 `-p com.google.android.documentsui`（失败再试 `-p com.android.documentsui`）打开 `content://com.android.externalstorage.documents/document/primary%3A...`（`vnd.android.document/directory`），避免隐式 `ACTION_VIEW` 被第三方文件管理器抢占；Termux `$HOME`、其他目录或 `DocumentsUI` 均失败时，通过 `RunCommandService`（`BACKGROUND=false`、`SESSION_ACTION=0`）切回 Termux 前台并在目标目录打开新会话，失败再回退拉起 `TermuxActivity`（原因：上游 `TermuxDocumentsProvider` 受系统权限 `MANAGE_DOCUMENTS` 保护且未实现 `findDocumentPath()`，第三方文件管理器直接报 `Permission Denial`，系统 `DocumentsUI` 也无法直达 `$HOME` 子目录）。
 - `open-in-app-termux-filemanager`（`dsh-host-open-in-app/lib/index.js`，条件应用）：
-  - 在 Termux 下始终补充注册 `terminal`（「终端」）入口，直接通过 `RunCommandService` 跳回 Termux 目标目录新会话。
-  - **门控 `filemanager`（「文件管理器」）入口**：仅当存在 `am` 且检测到已安装的 TUI 文件管理器（同上探测顺序与 `DSH_TERMUX_FILEMANAGER`）时才注册该入口，点击后直接拉起对应 TUI 打开工作区目录；未安装时隐藏「文件管理器」，避免与「终端」重复误导用户（路由上仍保留 `xdg-open` → `runShellOpen()` 兼容路径）。
+  - 在 Termux 下始终补充注册 `terminal`（「终端」）入口，直接通过 `RunCommandService` 跳回 Termux 目标目录新会话（退出不强制跳回浏览器）。
+  - **门控 `filemanager`（「文件管理器」）入口**：仅当存在 `am` 且检测到上述 15 款已安装的 TUI 文件管理器之一（或经 `DSH_TERMUX_FILEMANAGER` 指定）时才注册该入口，点击后直接拉起对应 TUI 打开工作区目录并在按 `q` 正常退出后自动切回浏览器（同样支持 `DSH_TERMUX_RETURN_BROWSER`）；未安装时隐藏「文件管理器」，避免与「终端」重复误导用户（路由上仍保留 `xdg-open` → `runShellOpen()` 兼容路径）。
 - **Android / Termux 权限前提**（脚本不自动改动用户配置）：
   - 在系统设置中授予 Termux「显示在其他应用上层（悬浮窗）」（`SYSTEM_ALERT_WINDOW`），避免 Android 10+ 拦截后台拉起外部 App。
   - 在 `~/.termux/termux.properties` 中设置 `allow-external-apps = true` 并执行 `termux-reload-settings`，允许外部应用读取 `TermuxContentProvider` 分享出的文件及调用 Termux `RunCommandService` 跳回终端会话。
