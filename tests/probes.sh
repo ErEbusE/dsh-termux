@@ -308,7 +308,7 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     const signal = new AbortController().signal;
     const headlessEnv = {};
     const termuxHome = "/data/data/com.termux/files/home";
-    const termuxEnv = { TERMUX_VERSION: "0.119.0", HOME: termuxHome };
+    const termuxEnv = { TERMUX_VERSION: "0.119.0", HOME: termuxHome, PATH: "" };
     const termuxInternals = { platform: "linux", osRelease: "6.1.0-android", env: termuxEnv, run: mockRun };
 
     assert.equal(nc.canOpenNativePath({ platform: "linux", osRelease: "6.8.0-generic", env: headlessEnv }), false);
@@ -472,7 +472,7 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     await nc.openNativePath(realDir, signal, {
       platform: "linux",
       osRelease: "6.1.0-android",
-      env: { TERMUX_VERSION: "0.119.0", HOME: tmpReal, SHELL: "/data/data/com.termux/files/usr/bin/zsh" },
+      env: { TERMUX_VERSION: "0.119.0", HOME: tmpReal, SHELL: "/data/data/com.termux/files/usr/bin/zsh", PATH: "" },
       run: mockRun,
     });
     assert.deepEqual(calls.pop(), {
@@ -503,15 +503,164 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       ],
     });
 
+    // TUI file manager discovery, file-selection args, comma escaping, and DSH_TERMUX_FILEMANAGER override
+    const mockBinDir = path.join(tmpDir, "mock-tui-bin");
+    fs.mkdirSync(mockBinDir, { recursive: true });
+    const mockYazi = path.join(mockBinDir, "yazi");
+    const mockRanger = path.join(mockBinDir, "ranger");
+    fs.writeFileSync(mockYazi, "#!/bin/sh\n", { mode: 0o755 });
+    fs.writeFileSync(mockRanger, "#!/bin/sh\n", { mode: 0o755 });
+
+    const tuiInternals = {
+      platform: "linux",
+      osRelease: "6.1.0-android",
+      env: { TERMUX_VERSION: "0.119.0", HOME: termuxHome, PATH: mockBinDir },
+      run: mockRun,
+    };
+    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, tuiInternals);
+    assert.deepEqual(calls.pop(), {
+      command: "am",
+      args: [
+        "startservice",
+        "--user",
+        "0",
+        "-n",
+        "com.termux/com.termux.app.RunCommandService",
+        "-a",
+        "com.termux.RUN_COMMAND",
+        "--es",
+        "com.termux.RUN_COMMAND_PATH",
+        mockYazi,
+        "--esa",
+        "com.termux.RUN_COMMAND_ARGUMENTS",
+        `${termuxHome}/proj/a\\,b.md`,
+        "--es",
+        "com.termux.RUN_COMMAND_WORKDIR",
+        `${termuxHome}/proj`,
+        "--es",
+        "com.termux.RUN_COMMAND_LABEL",
+        "yazi: proj",
+        "--ez",
+        "com.termux.RUN_COMMAND_BACKGROUND",
+        "false",
+        "--es",
+        "com.termux.RUN_COMMAND_SESSION_ACTION",
+        "0",
+      ],
+    });
+
+    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, {
+      ...tuiInternals,
+      env: { ...tuiInternals.env, DSH_TERMUX_FILEMANAGER: "ranger" },
+    });
+    assert.deepEqual(calls.pop(), {
+      command: "am",
+      args: [
+        "startservice",
+        "--user",
+        "0",
+        "-n",
+        "com.termux/com.termux.app.RunCommandService",
+        "-a",
+        "com.termux.RUN_COMMAND",
+        "--es",
+        "com.termux.RUN_COMMAND_PATH",
+        mockRanger,
+        "--esa",
+        "com.termux.RUN_COMMAND_ARGUMENTS",
+        `--selectfile=${termuxHome}/proj/a\\,b.md`,
+        "--es",
+        "com.termux.RUN_COMMAND_WORKDIR",
+        `${termuxHome}/proj`,
+        "--es",
+        "com.termux.RUN_COMMAND_LABEL",
+        "ranger: proj",
+        "--ez",
+        "com.termux.RUN_COMMAND_BACKGROUND",
+        "false",
+        "--es",
+        "com.termux.RUN_COMMAND_SESSION_ACTION",
+        "0",
+      ],
+    });
+
+    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, {
+      ...tuiInternals,
+      env: { ...tuiInternals.env, DSH_TERMUX_FILEMANAGER: "none" },
+    });
+    assert.deepEqual(calls.pop(), {
+      command: "am",
+      args: [
+        "startservice",
+        "--user",
+        "0",
+        "-n",
+        "com.termux/com.termux.app.RunCommandService",
+        "-a",
+        "com.termux.RUN_COMMAND",
+        "--es",
+        "com.termux.RUN_COMMAND_PATH",
+        "/data/data/com.termux/files/usr/bin/bash",
+        "--es",
+        "com.termux.RUN_COMMAND_WORKDIR",
+        `${termuxHome}/proj`,
+        "--es",
+        "com.termux.RUN_COMMAND_LABEL",
+        "proj",
+        "--ez",
+        "com.termux.RUN_COMMAND_BACKGROUND",
+        "false",
+        "--es",
+        "com.termux.RUN_COMMAND_SESSION_ACTION",
+        "0",
+      ],
+    });
+
+    await nc.openNativePath(realDir, signal, {
+      platform: "linux",
+      osRelease: "6.1.0-android",
+      env: { TERMUX_VERSION: "0.119.0", HOME: tmpReal, PATH: mockBinDir },
+      run: mockRun,
+    });
+    assert.deepEqual(calls.pop(), {
+      command: "am",
+      args: [
+        "startservice",
+        "--user",
+        "0",
+        "-n",
+        "com.termux/com.termux.app.RunCommandService",
+        "-a",
+        "com.termux.RUN_COMMAND",
+        "--es",
+        "com.termux.RUN_COMMAND_PATH",
+        mockYazi,
+        "--es",
+        "com.termux.RUN_COMMAND_WORKDIR",
+        realDirResolved,
+        "--es",
+        "com.termux.RUN_COMMAND_LABEL",
+        "yazi: termux-dir-probe",
+        "--ez",
+        "com.termux.RUN_COMMAND_BACKGROUND",
+        "false",
+        "--es",
+        "com.termux.RUN_COMMAND_SESSION_ACTION",
+        "0",
+      ],
+    });
+
     const oiaFile = path.join(workDir, "node_modules/@deepseek-ai/dsh-host-open-in-app/lib/index.js");
     if (fs.existsSync(oiaFile)) {
       const oiaSrc = fs.readFileSync(oiaFile, "utf8");
       assert.match(oiaSrc, /dsh-termux-open-in-app-filemanager/, "missing host-open-in-app filemanager marker");
+      assert.match(oiaSrc, /--dsh-termux-filemanager/, "missing host-open-in-app filemanager gating marker");
       assert.match(oiaSrc, /--dsh-termux-terminal/, "missing host-open-in-app terminal marker");
+      assert.match(oiaSrc, /DSH_TERMUX_FILEMANAGER/, "missing host-open-in-app DSH_TERMUX_FILEMANAGER override");
       assert.match(oiaSrc, /com\.termux\.RUN_COMMAND/, "missing host-open-in-app RUN_COMMAND handoff");
       execFileSync(process.execPath, ["--check", oiaFile], { stdio: "pipe" });
     }
-    console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, DocumentsUI/RunCommandService)");
+    console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, TUI file managers, DocumentsUI/RunCommandService)");
   }
 }
 MJS
