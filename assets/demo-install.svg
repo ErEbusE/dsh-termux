@@ -236,7 +236,7 @@
       <text x="163.1" y="341.0" fill="#f9fafb" xml:space="preserve">Unpacking runtime into staging directory ...</text>
       <text x="38.6" y="360.5" fill="#41c977" xml:space="preserve">✓</text>
       <text x="63.5" y="360.5" fill="#cfd3d6" xml:space="preserve">Extracted  </text>
-      <text x="163.1" y="360.5" fill="#f9fafb" xml:space="preserve">~/.local/opt/dsh-termux.new.16429</text>
+      <text x="163.1" y="360.5" fill="#f9fafb" xml:space="preserve">~/.local/opt/dsh-termux.new.16320</text>
       <text x="38.6" y="380.0" fill="#5686fe" xml:space="preserve">▸</text>
       <text x="63.5" y="380.0" fill="#cfd3d6" xml:space="preserve">Runtime    </text>
       <text x="163.1" y="380.0" fill="#f9fafb" xml:space="preserve">Configuring glibc direct-exec &amp; launcher...</text>
@@ -293,7 +293,7 @@
       <rect x="146.5" y="582.0" width="8.6" height="10.1" rx="1.2" fill="#b7c8fe"/>
       <line x1="174.7" y1="524.0" x2="174.7" y2="597.0" stroke="#61666b" stroke-width="1.2"/>
       <text x="196.3" y="536.0" fill="#f9fafb" font-weight="700" xml:space="preserve">DeepSeek Harness</text>
-      <text x="345.7" y="536.0" fill="#7aaaff" xml:space="preserve">v3.1.3</text>
+      <text x="345.7" y="536.0" fill="#7aaaff" xml:space="preserve">v3.2.0</text>
       <text x="196.3" y="555.5" fill="#f9fafb" xml:space="preserve">dsh 0.4.0-alpha.1 · Node v24.24.0</text>
       <text x="196.3" y="575.0" fill="#cfd3d6" xml:space="preserve">Termux · Android arm64 (glibc)</text>
       <text x="196.3" y="594.5" fill="#81858c" xml:space="preserve">Agent = Model + Harness</text>

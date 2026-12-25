@@ -5,6 +5,24 @@ dsh-termux cumulative changelog (English mirror of CHANGELOG.md; user-facing pro
 - Top-level bullets under `### Upgrade Notes` are prioritized and highlighted in cross-version summaries.
 -->
 
+## v3.2.0 (2026-12-26)
+
+### Features
+
+- **Bilingual cumulative changelogs and `dsh update notes [dsh]`**:
+  - `dsh update patches` and `dsh update` now print cross-version `What's New` highlights and upgrade notices, and `dsh update notes [--since VER] [--all] [--lang zh|en]` lets you browse bundled release history offline.
+  - Added `dsh update notes dsh`, reading CI-compiled bilingual upstream `@deepseek-ai/dsh` changelogs without GitHub API rate limits (gracefully falling back to GitHub Release/Compare links offline).
+  - Added dual-language CJK/English hanging-indent wrapping, higher-contrast bullet hierarchy, underlined OSC 8 links for narrow Termux screens, and Android-first locale detection (`--lang` > `DSH_LANG` > `getprop` > `LANG`).
+- **Synchronous launch-time update reminders (zero background processes)**:
+  - Interactive `dsh` launches briefly check for new `dsh-termux` and upstream `@deepseek-ai/dsh` (`latest`/`next`/`alpha`) publishes via local snapshot diffing, reminding once per new version (`DSH_NO_UPDATE_CHECK=1` disables).
+- **Focused subcommand help and narrow-screen layout polish**:
+  - Added `dsh update <node|patches|check|notes> -h` (and `dsh update help <subcmd>`) showing only relevant flags and examples, plus cleaner narrow-screen spacing in `update.sh`, `install.sh`, and `setup.sh`.
+
+### Upgrade Notes
+
+- Existing `v3.x` users can run `dsh update patches` to upgrade in a single hop and automatically install bundled bilingual changelogs and launch update checks.
+- Set `DSH_NO_UPDATE_CHECK=1` to disable launch reminders, or `DSH_LANG=zh|en` to pin the changelog language.
+
 ## v3.1.3 (2026-12-24)
 
 ### Features & Fixes

@@ -6,6 +6,24 @@ dsh-termux 累积更新日志（单一事实源，面向用户精简撰写；底
 - 推送 `release` 分支或手动触发 `release.yml` 时，CI 自动截取对应 `v<VERSION>` 区块作为 GitHub Release 正文。
 -->
 
+## v3.2.0 (2026-12-26)
+
+### 新特性
+
+- **双语累积更新日志与 `dsh update notes [dsh]` 命令**：
+  - `dsh update patches` 与 `dsh update` 升级完成后自动展示跨版本 `What's New` 要点与升级提示，并支持随时离线运行 `dsh update notes [--since VER] [--all] [--lang zh|en]` 查阅历史版本。
+  - 新增 `dsh update notes dsh`，自动消费 CI 每日同步编译的上游 `@deepseek-ai/dsh` 双语更新日志（无 API 限流，离线或未同步版本平滑回退至 GitHub Release/Compare 链接）。
+  - 针对 Termux 手机窄屏优化中英文悬挂折行、层级符号配色与带下划线（OSC 8）的可点击链接，并按 `--lang` > `DSH_LANG` > Android `getprop` > `LANG` 优先级自动选语。
+- **启动期同步更新提醒（零后台进程）**：
+  - 交互式启动 `dsh` 时同步轻检 `dsh-termux` 与上游 `@deepseek-ai/dsh`（`latest`/`next`/`alpha`）更新，通过本地快照差分按新版本各提醒一次；设置 `DSH_NO_UPDATE_CHECK=1` 可关闭。
+- **子命令专属帮助与窄屏帮助优化**：
+  - 新增 `dsh update <node|patches|check|notes> -h`（及 `dsh update help <subcmd>`）聚焦展示对应子命令参数与示例，并优化 `update.sh`、`install.sh` 与 `setup.sh` 窄屏帮助留白。
+
+### 升级提示
+
+- 已有 `v3.x` 用户直接运行 `dsh update patches` 即可单跳升级并自动补齐本地双语更新日志与启动期更新检测。
+- 如需关闭启动期更新提醒，可在 Shell 配置中导出 `DSH_NO_UPDATE_CHECK=1`；如需固定更新日志语言，可导出 `DSH_LANG=zh` 或 `DSH_LANG=en`。
+
 ## v3.1.3 (2026-12-24)
 
 ### 新特性与修复
