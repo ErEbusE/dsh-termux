@@ -526,7 +526,8 @@ local_node_version() {
 
 latest_release_tag() {
   local loc tag
-  loc="$(curl -sIo /dev/null -w '%{redirect_url}' \
+  loc="$(curl -sIo /dev/null --retry 2 --retry-delay 1 --connect-timeout 10 --max-time 20 \
+    -w '%{redirect_url}' \
     "https://github.com/$REPO/releases/latest" 2>/dev/null || true)"
   tag="${loc##*/}"
   case "$tag" in
@@ -537,7 +538,13 @@ latest_release_tag() {
 
 # Fetch `@deepseek-ai/dsh` dist-tags as clean JSON `{ "latest": "...", ... }`.
 fetch_dist_tags_json() {
-  run_glibc_node "$NODE_BIN" "$NPM_CLI" view @deepseek-ai/dsh dist-tags --json 2>/dev/null || true
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 30 env -u LD_PRELOAD PATH="$PATH:$(glibc_prefix)/bin" "$NODE_BIN" "$NPM_CLI" \
+      view @deepseek-ai/dsh dist-tags --json --fetch-timeout=15000 --fetch-retries=2 2>/dev/null || true
+  else
+    run_glibc_node "$NODE_BIN" "$NPM_CLI" view @deepseek-ai/dsh dist-tags --json \
+      --fetch-timeout=15000 --fetch-retries=2 2>/dev/null || true
+  fi
 }
 
 machinery_signature() {
@@ -573,7 +580,29 @@ validate_patch_set() {
     patch="${entry%%:*}"
     [ -f "$dir/patches/$patch" ] || { echo "!! missing registered patch: $patch" >&2; missing=1; }
   done <<< "$entries"
-  [ "$missing" = 0 ]
+  [ "$missing" = 0 ] || return 1
+
+  local node_exec=""
+  if declare -F _dsh_patch_node >/dev/null 2>&1; then
+    node_exec="$(_dsh_patch_node "$APP_DIR" 2>/dev/null || true)"
+  fi
+  if [ -z "$node_exec" ]; then
+    node_exec="$(command -v node 2>/dev/null || true)"
+  fi
+  if [ -n "$node_exec" ] && [ -x "$node_exec" ]; then
+    run_glibc_node "$node_exec" --check "$dir/patches/apply.mjs" || {
+      echo "!! syntax error in staged patches/apply.mjs: $dir" >&2
+      return 1
+    }
+    run_glibc_node "$node_exec" --check "$dir/patches/rules.mjs" || {
+      echo "!! syntax error in staged patches/rules.mjs: $dir" >&2
+      return 1
+    }
+    DSH_PATCH_RULES="$dir/patches/rules.mjs" run_glibc_node "$node_exec" "$dir/patches/apply.mjs" check-rules >/dev/null || {
+      echo "!! staged patches/rules.mjs failed check-rules: $dir" >&2
+      return 1
+    }
+  fi
 }
 
 stage_patch_set() {
@@ -599,7 +628,7 @@ stage_patch_set() {
   fi
 
   pkg="$work/dsh-termux-patches.tar.gz"
-  curl -fsSL --retry 2 --retry-delay 2 -o "$pkg" \
+  curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 -o "$pkg" \
     "https://github.com/$REPO/releases/latest/download/dsh-termux-patches.tar.gz" || {
     echo "!! failed to download dsh-termux-patches.tar.gz from $REPO" >&2
     return 1
@@ -813,7 +842,7 @@ resolve_default_node_version() {
   elif [ -f "$BASE_DIR/NODE_VERSION" ]; then
     v="$(tr -d '[:space:]' < "$BASE_DIR/NODE_VERSION" 2>/dev/null || true)"
   else
-    v="$(curl -fsSL --retry 2 --connect-timeout 10 \
+    v="$(curl -fsSL --retry 2 --connect-timeout 10 --max-time 20 \
       "https://raw.githubusercontent.com/$REPO/main/NODE_VERSION" 2>/dev/null \
       | tr -d '[:space:]' || true)"
   fi
@@ -945,15 +974,32 @@ auto_refresh_machinery() {
     return 0
   fi
 
-  local latest_tag=""
+  local latest_tag="" remote_ver="" ver_cmp_rc=0
   run_with_spinner "Checking latest dsh-termux release..." "$work/rel.log" \
     latest_release_tag || true
   latest_tag="$(tr -d '[:space:]' < "$work/rel.log" 2>/dev/null || true)"
   [ -n "$latest_tag" ] || return 0
 
-  if [ "$latest_tag" = "v${local_ver}" ]; then
-    ui_ok "Patch set" "current (${latest_tag})"
-    return 0
+  remote_ver="${latest_tag#v}"
+  if _dsh_semver_parts "$remote_ver" >/dev/null 2>&1 && _dsh_semver_parts "$local_ver" >/dev/null 2>&1; then
+    dsh_version_cmp "$remote_ver" "$local_ver" || ver_cmp_rc=$?
+    case "$ver_cmp_rc" in
+      0)
+        ui_ok "Patch set" "current (${latest_tag})"
+        return 0 ;;
+      2)
+        ui_ok "Patch set" "ahead of latest (v${local_ver} > ${latest_tag})"
+        return 0 ;;
+    esac
+  else
+    if [ "$latest_tag" = "v${local_ver}" ]; then
+      ui_ok "Patch set" "current (${latest_tag})"
+      return 0
+    fi
+    if [ "$local_ver" != "unknown" ]; then
+      ui_ok "Patch set" "keeping local v${local_ver} (non-semver vs ${latest_tag})"
+      return 0
+    fi
   fi
 
   local stage="$work/auto-stage" old_sig new_sig
@@ -1013,13 +1059,19 @@ pick_target_spec() {
     ' "$tags_json" 2>/dev/null || true)
   fi
   printf '    %s[0]%s %sexact version%s\n' "$DS_BLUE_300" "$NC" "$DS_MUTED" "$NC" >&2
-  read -r -p "  ${DS_BLUE_450}▸${NC} Select [1-$((i - 1)), 0=exact, Enter=latest]: " choice
+  if ! read -r -p "  ${DS_BLUE_450}▸${NC} Select [1-$((i - 1)), 0=exact, Enter=latest]: " choice; then
+    ui_err "Input" "Unexpected EOF while reading selection (pass -y, -t <tag>, or -v <ver>)."
+    exit 1
+  fi
   if [ -z "$choice" ]; then
     printf '@deepseek-ai/dsh@latest\n'
     return
   fi
   if [ "$choice" = "0" ]; then
-    read -r -p "  ${DS_BLUE_450}▸${NC} Exact version (e.g. ${DSH_NPM_SUPPORT_FLOOR}): " SPEC
+    if ! read -r -p "  ${DS_BLUE_450}▸${NC} Exact version (e.g. ${DSH_NPM_SUPPORT_FLOOR}): " SPEC; then
+      ui_err "Input" "Unexpected EOF while reading version (pass -v <ver>)."
+      exit 1
+    fi
     if [ -z "$SPEC" ]; then
       ui_err "Version" "No version entered."
       exit 1
@@ -1215,6 +1267,9 @@ cmd_dsh() {
     dsh_apply_patch_set "$APP_DIR" "$PATCHES_DIR"; then
     ui_err "Patches" "Patches do not apply to @deepseek-ai/dsh@${target_ver}."
     dump_log_on_error "$work/patches.log"
+    if _dsh_semver_parts "$current_ver" >/dev/null 2>&1 && [ "$current_ver" != "$target_ver" ]; then
+      ui_hint "App files were updated to ${target_ver} without patches. Roll back with: ${DSH_CMD_NAME:-dsh} update -v ${current_ver} -y --force"
+    fi
     ui_hint "See PATCHES.md to update the failing patch."
     exit 1
   fi

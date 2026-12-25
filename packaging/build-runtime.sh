@@ -74,6 +74,18 @@ else
 fi
 echo "    arch        : $ARCH"
 
+# Fast support-floor pre-check for exact npm versions before fetching Node.
+if [ -z "$SOURCE_TREE" ]; then
+  _pre_spec_ver="$(dsh_spec_version "$DSH_VERSION" || true)"
+  if [ -n "$_pre_spec_ver" ] && _dsh_semver_parts "$_pre_spec_ver" >/dev/null 2>&1; then
+    _pre_floor_rc=0; dsh_version_below_floor "$_pre_spec_ver" || _pre_floor_rc=$?
+    if [ "$_pre_floor_rc" = "0" ]; then
+      dsh_floor_refusal "$_pre_spec_ver" "build"
+      exit 1
+    fi
+  fi
+fi
+
 # --- 1. Node ----------------------------------------------------------------
 fetch_node() {
   local dl_root dl staged="$RUNTIME_DIR/node.new.$$"
@@ -103,17 +115,37 @@ else
   fetch_node
 fi
 NODE_BIN="$NODE_ROOT/bin/node"
+NPM_CLI="$NODE_ROOT/lib/node_modules/npm/bin/npm-cli.js"
 
 # --- 2. install dsh ---------------------------------------------------------
 mkdir -p "$APP_DIR"
 cd "$APP_DIR"
 if [ ! -f package.json ]; then
-  "$NODE_BIN" "$NODE_ROOT/lib/node_modules/npm/bin/npm-cli.js" init -y >/dev/null 2>&1
+  "$NODE_BIN" "$NPM_CLI" init -y >/dev/null 2>&1
 fi
 # npm's arborist OOMs at the ~2GB default V8 heap when resolving dsh's
 # ~60-dependency tree on arm64 hosts (verified on-device); give it 4GB.
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
-NPM_CLI="$NODE_ROOT/lib/node_modules/npm/bin/npm-cli.js"
+
+# Full support-floor guard for npm builds (resolves dist-tags via registry).
+if [ -z "$SOURCE_TREE" ]; then
+  if ! DSH_TARGET_VERSION="$(dsh_resolve_target_version "$DSH_VERSION" "$NODE_BIN" "$NPM_CLI")"; then
+    echo "!! Cannot resolve DSH_DSH_VERSION='$DSH_VERSION' to a single @deepseek-ai/dsh version." >&2
+    exit 1
+  fi
+  _floor_rc=0; dsh_version_below_floor "$DSH_TARGET_VERSION" || _floor_rc=$?
+  case "$_floor_rc" in
+    0)
+      dsh_floor_refusal "$DSH_TARGET_VERSION" "build"
+      exit 1 ;;
+    1) ;;
+    *)
+      echo "!! Resolved target '$DSH_TARGET_VERSION' is not a comparable version." >&2
+      exit 1 ;;
+  esac
+  DSH_VERSION="@deepseek-ai/dsh@$DSH_TARGET_VERSION"
+  echo "    resolved dsh: $DSH_VERSION"
+fi
 
 # Install every first-party package from tarballs the upstream checkout packed,
 # and let the registry serve everything else. This mirrors what upstream's own

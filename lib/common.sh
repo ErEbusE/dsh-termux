@@ -249,7 +249,10 @@ ask_yes_no() {
     printf '  %s?%s  %s%s%s %s[%s]:%s ' \
       "$DS_BLUE_450" "$NC" "$DS_TEXT" "$prompt" "$NC" \
       "$DS_MUTED" "$hint" "$NC"
-    read -r ans
+    if ! read -r ans; then
+      ui_err "Input" "Unexpected EOF while waiting for confirmation (pass -y for non-interactive mode)."
+      return 1
+    fi
     case "${ans,,}" in
       "" ) [ "$default" = "yes" ]; return $? ;;
       y|yes ) return 0 ;;
@@ -276,7 +279,10 @@ ask_input() {
     printf '  %s?%s  %s%s%s %s[%s]:%s ' \
       "$DS_BLUE_450" "$NC" "$DS_TEXT" "$prompt" "$NC" \
       "$DS_MUTED" "$default" "$NC"
-    read -r val
+    if ! read -r val; then
+      ui_err "Input" "Unexpected EOF while reading input (pass -y for defaults)."
+      return 1
+    fi
     val="${val:-$default}"
     # 空默认 + 空输入 = 用户接受「无值」语义: 直接放行, 由调用方归一 (如
     # setup.sh 的 ${DSH_APP_DIR:-$DSH_RUNTIME_DIR/app})。空串此刻若再交给
@@ -569,12 +575,12 @@ dsh_download_and_verify_node() {
   tarball="$work/$tarball_name"
   shasums="$work/SHASUMS256.txt"
 
-  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 \
+  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 300 \
     -o "$tarball" "${mirror}/v${target_ver}/${tarball_name}"; then
     echo "!! failed to download ${mirror}/v${target_ver}/${tarball_name}" >&2
     return 1
   fi
-  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 \
+  if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 30 \
     -o "$shasums" "${mirror}/v${target_ver}/SHASUMS256.txt"; then
     echo "!! failed to download ${mirror}/v${target_ver}/SHASUMS256.txt" >&2
     return 1
@@ -1041,8 +1047,15 @@ dsh_dist_tag_version() {
 # fallback path for "we could not decide" — an unresolvable target is refused.
 dsh_registry_version() {
   local out
-  out="$(run_glibc_node "$1" "$2" view "@deepseek-ai/dsh@$3" version 2>/dev/null \
-    | tr -d "\r'\" " || true)"
+  if command -v timeout >/dev/null 2>&1; then
+    out="$(timeout 30 env -u LD_PRELOAD PATH="$PATH:$(glibc_prefix)/bin" "$1" "$2" \
+      view "@deepseek-ai/dsh@$3" version --fetch-timeout=15000 --fetch-retries=2 2>/dev/null \
+      | tr -d "\r'\" " || true)"
+  else
+    out="$(run_glibc_node "$1" "$2" view "@deepseek-ai/dsh@$3" version \
+      --fetch-timeout=15000 --fetch-retries=2 2>/dev/null \
+      | tr -d "\r'\" " || true)"
+  fi
   [ -n "$out" ] || return 1
   _dsh_semver_parts "$out" >/dev/null 2>&1 || return 1
   printf '%s' "$out"

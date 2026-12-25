@@ -198,7 +198,7 @@ cmd_install() {
       tarball="$dl_dir/dsh-termux-runtime.tar.gz"
       ui_info "Source" "${DSH_REPO} (${release_tag})"
       ui_step "Download" "Fetching dsh-termux-runtime.tar.gz"
-      if ! curl -fsSL --retry 2 --retry-delay 2 -o "$tarball" "$url"; then
+      if ! curl -fsSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 300 -o "$tarball" "$url"; then
         ui_err "Download" "Failed to download ${url}"
         exit 1
       fi

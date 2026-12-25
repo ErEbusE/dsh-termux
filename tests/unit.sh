@@ -1868,3 +1868,63 @@ DSH_PATCH_RULES="$TMP/pe-rules-ok.mjs" node "$REPO/patches/apply.mjs" reverse "$
 grep -qF 'tampered' "$PE_B" || fail "partial reverse overwrote tampered pkg-b"
 [ -d "$PE_DIR/.dsh-termux-patches" ] || fail "partial reverse deleted .dsh-termux-patches state dir"
 echo "OK: patches/apply.mjs rollback restores diskBuf (syntax + invariant) and partial reverse exits 1"
+
+# --- 14. Updater SemVer auto-refresh, EOF prompts, patch validation, build floor
+# 14a. auto_refresh_machinery must NOT downgrade a newer local VERSION (9.9.9 > v3.1.3)
+U_AHEAD_RT="$TMP/upd-ahead-rt"
+cp -R "$U_RT" "$U_AHEAD_RT"
+printf '9.9.9\n' > "$U_AHEAD_RT/VERSION"
+cat > "$U_TOOLS/curl-ahead" <<'ACURL'
+#!/bin/sh
+printf 'https://github.com/ErEbusE/dsh-termux/releases/tag/v3.1.3'
+ACURL
+chmod +x "$U_TOOLS/curl-ahead"
+U_AHEAD_TOOLS="$TMP/upd-ahead-tools"
+mkdir -p "$U_AHEAD_TOOLS"
+cp "$U_TOOLS/patchelf" "$U_TOOLS/uname" "$U_AHEAD_TOOLS/"
+cp "$U_TOOLS/curl-ahead" "$U_AHEAD_TOOLS/curl"
+u_ahead_out="$(PATH="$U_AHEAD_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_AHEAD_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_AHEAD_RT/scripts/update.sh" -v 0.3.0-test -y 2>&1)"
+grep -qF 'ahead of latest (v9.9.9 > v3.1.3)' <<< "$u_ahead_out" \
+  || fail "auto_refresh_machinery did not skip older remote release: $u_ahead_out"
+[ "$(tr -d '[:space:]' < "$U_AHEAD_RT/VERSION")" = "9.9.9" ] \
+  || fail "auto_refresh_machinery downgraded local VERSION from 9.9.9!"
+
+# 14b. EOF error messages in ask_yes_no, ask_input, and update.sh interactive menu
+eof_rc=0
+eof_err="$(ask_yes_no "Continue?" < /dev/null 2>&1 >/dev/null)" || eof_rc=$?
+[ "$eof_rc" -ne 0 ] || fail "ask_yes_no succeeded on EOF"
+grep -qF 'EOF' <<< "$eof_err" || fail "ask_yes_no missing EOF message: $eof_err"
+
+eof_rc=0
+eof_err="$(ask_input EOF_VAR "Value" "default" "" < /dev/null 2>&1 >/dev/null)" || eof_rc=$?
+[ "$eof_rc" -ne 0 ] || fail "ask_input succeeded on EOF"
+grep -qF 'EOF' <<< "$eof_err" || fail "ask_input missing EOF message: $eof_err"
+
+eof_rc=0
+eof_err="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" DSH_UPDATER_REFRESHED=1 \
+  bash "$U_RT/scripts/update.sh" < /dev/null 2>&1 >/dev/null)" || eof_rc=$?
+[ "$eof_rc" -ne 0 ] || fail "update.sh interactive menu succeeded on EOF"
+grep -qF 'EOF' <<< "$eof_err" || fail "update.sh interactive menu missing EOF message: $eof_err"
+
+# 14c. validate_patch_set rejects staged patch set with syntax error in rules.mjs
+U_BADRULES="$TMP/upd-badrules"
+cp -R "$U_FROM" "$U_BADRULES"
+printf 'export const PATCH_RULES = [ ( ;\n' > "$U_BADRULES/patches/rules.mjs"
+printf '9.9.20-bad\n' > "$U_BADRULES/VERSION"
+bad_rules_rc=0
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT/scripts/update.sh" patches --from "$U_BADRULES" >/dev/null 2>&1 || bad_rules_rc=$?
+[ "$bad_rules_rc" -ne 0 ] || fail "validate_patch_set accepted staged rules.mjs with syntax error"
+
+# 14d. build-runtime.sh rejects below-floor exact npm version before fetching Node
+br_rc=0
+br_err="$(DSH_DSH_VERSION="@deepseek-ai/dsh@0.1.0" DSH_RUNTIME_DIR="$TMP/br-rt" \
+  bash "$REPO/packaging/build-runtime.sh" 2>&1 >/dev/null)" || br_rc=$?
+[ "$br_rc" -ne 0 ] || fail "build-runtime.sh accepted below-floor DSH_DSH_VERSION=0.1.0"
+grep -qF "$DSH_NPM_SUPPORT_FLOOR" <<< "$br_err" \
+  || fail "build-runtime.sh floor refusal missing floor ($DSH_NPM_SUPPORT_FLOOR): $br_err"
+echo "OK: updater SemVer auto-refresh, EOF errors, staged rules validation, and build-runtime floor guard"
