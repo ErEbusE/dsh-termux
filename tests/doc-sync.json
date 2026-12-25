@@ -87,14 +87,14 @@
   },
   "assets": {
     "sources": {
-      "generatePy": "44323aec11e7",
+      "generatePy": "4766b524624c",
       "versions": "78ffff7eea12",
       "uiEmbed": "5188b13bb171",
       "updateHelp": "40658a5aa6f1"
     },
     "svgs": {
-      "assets/demo-install.svg": "e0bb5a2c28da",
-      "assets/demo-update.svg": "d01c33387223",
+      "assets/demo-install.svg": "7e4719945d39",
+      "assets/demo-update.svg": "e78e595bd324",
       "assets/demo-help.svg": "f84a05d4cd8b"
     }
   }

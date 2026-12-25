@@ -517,9 +517,12 @@ def capture_update_demo(
             "### New Features\n\n"
             "- Add per-task auxiliary model configuration.\n"
             "- Support multiple local directories per workspace.\n\n"
+            "### Upgrade Notes\n\n"
+            "- Back up workspace.json before upgrading from 0.3.x.\n\n"
             "## v0.3.0-rc.5 (2026-12-23)\n\n"
             "### Improvements\n\n"
-            "- Allow omitting description in shell tool calls.\n",
+            "- Allow omitting description in shell tool calls.\n"
+            "- Improve background task status display on timeout.\n",
             encoding="utf-8",
         )
         (rt / "app" / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js").write_text(
@@ -679,6 +682,7 @@ def render_terminal_svg(
     min_cols: int = 68,
     min_width: int = 720,
     wrap_cols: int | None = None,
+    min_lines: int = 0,
 ) -> str:
     """Render parsed PTY lines + progress/spinner frames into an animated SVG."""
     cw = 8.3
@@ -702,7 +706,7 @@ def render_terminal_svg(
     # Compute SVG width/height
     max_cols = max((len(plain_text(ln)) for ln in all_lines), default=min_cols)
     width = max(min_width, int(pad_x * 2 + max(max_cols, min_cols) * cw + 16))
-    height = int(titlebar_h + pad_top + len(all_lines) * rh + pad_bot)
+    height = int(titlebar_h + pad_top + max(len(all_lines), min_lines) * rh + pad_bot)
 
     # Identify 4-row `dsh` completion banner start line (if present)
     banner_start: int | None = None
@@ -1004,8 +1008,14 @@ def main() -> int:
     inst_out.write_text(inst_svg, encoding="utf-8")
     print(f"    wrote {inst_out.relative_to(REPO)} ({inst_out.stat().st_size} bytes, {len(inst_lines)} lines)")
 
-    # 3. Real-PTY narrow-screen update.sh -y demo SVG (paired side-by-side with help)
+    # 3 & 4. Paired narrow-screen SVGs: pixel-exact shared width & height side-by-side
     upd_lines, upd_cr = capture_update_demo(proj_ver, node_ver, dsh_ver, cols=62)
+    help_lines, help_cr = capture_help_demo(cols=62)
+    pair_lines = max(
+        len(wrap_runs_to_cols(upd_lines, 62)),
+        len(wrap_runs_to_cols(help_lines, 62)),
+    ) + 1  # +1 for the shell prompt line
+
     upd_svg = render_terminal_svg(
         title="Termux · dsh update -y",
         prompt_cmd="dsh update -y",
@@ -1015,13 +1025,12 @@ def main() -> int:
         min_cols=62,
         min_width=580,
         wrap_cols=62,
+        min_lines=pair_lines,
     )
     upd_out = ASSETS / "demo-update.svg"
     upd_out.write_text(upd_svg, encoding="utf-8")
     print(f"    wrote {upd_out.relative_to(REPO)} ({upd_out.stat().st_size} bytes, {len(upd_lines)} lines)")
 
-    # 4. Real-PTY narrow-screen update.sh notes -h demo SVG (paired side-by-side with update)
-    help_lines, help_cr = capture_help_demo(cols=62)
     help_svg = render_terminal_svg(
         title="Termux · dsh update notes -h",
         prompt_cmd="dsh update notes -h",
@@ -1031,6 +1040,7 @@ def main() -> int:
         min_cols=62,
         min_width=580,
         wrap_cols=62,
+        min_lines=pair_lines,
     )
     help_out = ASSETS / "demo-help.svg"
     help_out.write_text(help_svg, encoding="utf-8")
