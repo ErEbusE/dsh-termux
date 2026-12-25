@@ -1,7 +1,7 @@
 name: pre-release
 
 # Manual pre-release built from upstream deepseek-harness source (never touches
-# `releases/latest`, `dsh-termux-patches.tar.gz`, or `RELEASE_NOTES.md`).
+# `releases/latest`, `dsh-termux-patches.tar.gz`, or `CHANGELOG.md`).
 # PR edits and `dry_run=true` runs upload workflow artifacts instead of publishing.
 
 on:
@@ -12,7 +12,7 @@ on:
         required: false
         default: ''
       notes:
-        description: 'Optional release notes (blank = auto-generated; never reads RELEASE_NOTES.md)'
+        description: 'Optional release notes (blank = auto-generated; never reads CHANGELOG.md)'
         required: false
         default: ''
       tag:

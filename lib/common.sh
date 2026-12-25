@@ -890,6 +890,17 @@ DSH_WRAPPER_UPDATE
   exit 127
 fi
 
+if [ -t 2 ] && [ "\${DSH_NO_UPDATE_CHECK:-0}" != "1" ]; then
+  case "\${1:-}" in
+    --version|-v|-h|--help|help) ;;
+    *)
+      if [ -f "${updater}" ]; then
+        DSH_RUNTIME_DIR="${runtime_dir}" DSH_APP_DIR="${app_dir}" DSH_CMD_NAME="${DSH_WRAPPER_CMD_NAME:-dsh}" \\
+          bash "${updater}" _wrapper-check >&2 || true
+      fi ;;
+  esac
+fi
+
 DSH_WRAPPER_UPDATE_EXEC
   fi
   printf 'exec "%s" --expose-internals "%s" "$@"\n' "$node_bin" "$dsh_bin" >> "$wrapper"
@@ -1465,10 +1476,19 @@ dsh_install_machinery() {
   mkdir -p "$target/lib" "$target/scripts" || return 1
   dsh_atomic_install_file "$stage/lib/common.sh" "$target/lib/common.sh" || return 1
   dsh_atomic_install_file "$stage/lib/patches.sh" "$target/lib/patches.sh" || return 1
+  if [ -f "$stage/lib/changelog.mjs" ]; then
+    dsh_atomic_install_file "$stage/lib/changelog.mjs" "$target/lib/changelog.mjs" || return 1
+  fi
   dsh_atomic_install_file "$stage/scripts/update.sh" "$target/scripts/update.sh" || return 1
   dsh_atomic_install_dir "$stage/patches" "$target/patches" || return 1
   dsh_atomic_install_file "$stage/VERSION" "$target/VERSION" || return 1
   if [ -f "$stage/NODE_VERSION" ]; then
     dsh_atomic_install_file "$stage/NODE_VERSION" "$target/NODE_VERSION" || return 1
+  fi
+  if [ -f "$stage/CHANGELOG.md" ]; then
+    dsh_atomic_install_file "$stage/CHANGELOG.md" "$target/CHANGELOG.md" || return 1
+  fi
+  if [ -f "$stage/CHANGELOG.en.md" ]; then
+    dsh_atomic_install_file "$stage/CHANGELOG.en.md" "$target/CHANGELOG.en.md" || return 1
   fi
 }

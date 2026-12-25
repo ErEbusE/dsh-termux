@@ -229,7 +229,7 @@ Options:
 
 Examples:
   curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash
-  curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/v2.0.3/install.sh | bash -s -- -r v2.0.3
+  curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/v3.1.3/install.sh | bash -s -- -r v3.1.3
   bash install.sh -p ./dsh-termux-runtime.tar.gz -y
   bash install.sh --no-modify-path
 EOF
@@ -267,6 +267,7 @@ usage_opt() {
   if [ "$TERM_COLS" -lt 80 ]; then
     printf '  %s\n' "$styled_left"
     _inst_wrap_lines "$desc" "    " "    " $(( max_w - 4 )) $(( max_w - 4 ))
+    printf '\n'
   else
     pad_len=$(( 21 - ${#raw_left} ))
     [ "$pad_len" -lt 2 ] && pad_len=2
@@ -307,19 +308,21 @@ usage_styled() {
     "${DS_BLUE_300}-h${DS_DIM},${NC} ${DS_BLUE_300}--help${NC}" \
     "show this help"
 
-  printf '\n  %s▸%s %s%sExamples%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+  [ "$TERM_COLS" -ge 80 ] && printf '\n'
+  printf '  %s▸%s %s%sExamples%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
   printf '    %scurl -fsSL%s %shttps://github.com/%s/releases/latest/download/install.sh%s %s|%s %sbash%s\n' \
     "$DS_TEXT" "$NC" "$DS_BLUE_300" "$REPO" "$NC" "$DS_DIM" "$NC" "$DS_TEXT" "$NC"
   printf '    %sbash install.sh%s %s-p%s %s./dsh-termux-runtime.tar.gz%s %s-y%s\n' \
     "$DS_TEXT" "$NC" "$DS_BLUE_300" "$NC" "$DS_ICE" "$NC" "$DS_BLUE_300" "$NC"
   printf '    %sbash install.sh%s %s--no-modify-path%s\n' \
     "$DS_TEXT" "$NC" "$DS_BLUE_300" "$NC"
-  local max_w=$(( TERM_COLS - 1 ))
+  local max_w=$(( TERM_COLS - 1 )) docs_url="https://github.com/${REPO}" styled_docs
   [ "$max_w" -lt 24 ] && max_w=24
-  if [ $(( 8 + 19 + ${#REPO} )) -gt "$max_w" ]; then
-    printf '\n  %sDocs:%s\n    %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+  styled_docs=$'\033]8;;'"${docs_url}"$'\033\\'"${DS_BLUE_300}"$'\033[4m'"${docs_url}"$'\033[24m'"${NC}"$'\033]8;;\033\\'
+  if [ $(( 8 + ${#docs_url} )) -gt "$max_w" ]; then
+    printf '\n  %sDocs:%s\n    %s\n\n' "$DS_MUTED" "$NC" "$styled_docs"
   else
-    printf '\n  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+    printf '\n  %sDocs:%s %s\n\n' "$DS_MUTED" "$NC" "$styled_docs"
   fi
 }
 
@@ -941,6 +944,7 @@ print_completion() {
   printf '    %sdsh --version%s          %s# verify installation%s\n' "$DS_TEXT" "$NC" "$DS_MUTED" "$NC"
   printf '    %sdsh web --port 3080%s    %s# launch local Web UI%s\n' "$DS_TEXT" "$NC" "$DS_MUTED" "$NC"
   printf '    %sdsh update%s             %s# check & update dsh%s\n' "$DS_TEXT" "$NC" "$DS_MUTED" "$NC"
+  printf '    %sdsh update notes%s       %s# view what'\''s new%s\n' "$DS_TEXT" "$NC" "$DS_MUTED" "$NC"
   printf '\n'
   printf '  %sTip: keep Termux in foreground for '\''dsh web'\'' browser launch.%s\n' "$DS_MUTED" "$NC"
   printf '  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"

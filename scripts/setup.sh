@@ -20,12 +20,43 @@ source "$BASE_DIR/lib/common.sh"
 MODE="default"          # default | interaction
 DSH_ASSUME_YES=0
 
+usage() {
+  if [ "$USE_COLOR" = "1" ] && [ -t 2 ]; then
+    {
+      ui_header "Local Installer Help"
+      printf '  %s▸%s %s%sUsage%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+      printf '    %s%sbash scripts/setup.sh%s %s[%s%s--interaction%s%s]%s %s[%s%s-y%s%s]%s\n\n' \
+        "$BOLD" "$DS_TEXT" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC" \
+        "$DS_DIM" "$NC" "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC"
+      printf '  %s▸%s %s%sFlags%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$NC"
+      printf '    %s-y%s%s,%s %s--yes%s\n      %sauto-accept every prompt (uses default paths & pinned Node.js)%s\n\n' \
+        "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$NC" "$DS_MUTED" "$NC"
+      printf '    %s--interaction%s\n      %sinteractively customize runtime dir, Node.js version, port & bin dir%s\n\n' \
+        "$DS_BLUE_300" "$NC" "$DS_MUTED" "$NC"
+      printf '    %s-h%s%s,%s %s--help%s\n      %sshow this help%s\n\n' \
+        "$DS_BLUE_300" "$NC" "$DS_DIM" "$NC" "$DS_BLUE_300" "$NC" "$DS_MUTED" "$NC"
+    } >&2
+  else
+    cat >&2 <<'EOF'
+setup.sh — install dsh-termux locally from a cloned repository
+
+Usage:
+  bash scripts/setup.sh [--interaction] [-y]
+
+Flags:
+  -y, --yes       auto-accept every prompt (uses default paths & pinned Node.js)
+  --interaction   interactively customize runtime dir, Node.js version, port & bin dir
+  -h, --help      show this help
+EOF
+  fi
+  exit 0
+}
+
 while [ $# -gt 0 ]; do
   case "${1,,}" in
     -y|--yes) DSH_ASSUME_YES=1 ;;
     --interaction|--interactive) MODE="interaction" ;;
-    -h|--help)
-      sed -n '2,13p' "$0" >&2; exit 0 ;;
+    -h|--help) usage ;;
     *)
       ui_err "Usage" "setup.sh: unknown option: $1"
       ui_hint "Usage: bash scripts/setup.sh [--interaction] [-y]"

@@ -7,6 +7,8 @@
 #   dsh update node [-v VER] [--from PATH] [-y]  Update bundled glibc Node.js binary
 #   dsh update patches [--from PATH] [--force]   Refresh and re-apply patches only (no npm)
 #   dsh update check                             Check local vs remote versions (read-only)
+#   dsh update notes [dsh] [FLAGS]               Show dsh-termux or upstream dsh release notes
+#   dsh update <subcmd> -h                       Show focused help for one subcommand
 #   dsh update -h                                Show this help
 #
 # Subcommands:
@@ -22,12 +24,17 @@
 #                   re-apply patches to the installed dsh without touching npm.
 #   check           Print installed vs available versions of dsh-termux and dsh,
 #                   plus local Node.js compatibility, without modifying anything.
+#   notes           Show dsh-termux (bundled) or upstream `dsh` release notes
+#                   (auto-detects Android system locale; override with `--lang`).
 #
 # Flags:
 #   -t, --tag TAG       npm dist-tag to install (e.g. latest, next, alpha)
 #   -v, --version VER   exact dsh or Node.js version (e.g. 0.4.0-alpha.1 / 24.24.0)
 #   -y, --yes           auto-accept prompts (defaults to `latest` / pinned NODE_VERSION)
 #   --from PATH         local dir or archive for `node` or `patches` (offline)
+#   --since VER         with `notes`: show versions strictly newer than VER
+#   --all               with `notes`: show all recorded versions
+#   --lang zh|en        with `notes`: one-shot language override (or set DSH_LANG)
 #   --force             with `node`/`patches`: reinstall even if unchanged; with `dsh`: allow downgrade
 #   -h, --help          show this help
 # help-end
@@ -47,6 +54,7 @@ APP_DIR="${DSH_APP_DIR:-$RUNTIME_DIR/app}"
 PATCHES_DIR="$BASE_DIR/patches"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
 REPO="${DSH_REPO:-ErEbusE/dsh-termux}"
+UPSTREAM_REPO="${DSH_UPSTREAM_REPO:-deepseek-ai/deepseek-harness}"
 
 # npm's arborist can OOM at the ~2GB default V8 heap on arm64.
 export NODE_OPTIONS="${NODE_OPTIONS:+$NODE_OPTIONS }--max-old-space-size=4096"
@@ -160,6 +168,10 @@ SPEC=""
 TAG=""
 FROM_PATH=""
 FORCE=0
+SINCE_VER=""
+SHOW_ALL=0
+NOTES_TARGET="termux"
+NOTES_LANG=""
 
 highlight_inline_code() {
   local rest="$1" base="$2" out="" before code
@@ -184,7 +196,7 @@ style_usage_token() {
     printf '%s%s%s%s%s' "$pre" "$DS_BLUE_300" "$core" "$suf" "$NC"
   elif [[ "$core" =~ ^[A-Z][A-Z0-9_]*$ ]]; then
     printf '%s%s%s%s%s' "$pre" "$DS_ICE" "$core" "$suf" "$NC"
-  elif [ "$core" = "node" ] || [ "$core" = "patches" ] || [ "$core" = "check" ]; then
+  elif [ "$core" = "node" ] || [ "$core" = "patches" ] || [ "$core" = "check" ] || [ "$core" = "notes" ]; then
     printf '%s%s%s%s%s%s' "$pre" "$BOLD" "$DS_BLUE_300" "$core" "$suf" "$NC"
   else
     printf '%s%s%s%s%s%s' "$pre" "$BOLD" "$DS_TEXT" "$core" "$suf" "$NC"
@@ -334,7 +346,7 @@ _help_emit_section() {
     left="${lefts[$idx]}"
     right="${rights[$idx]}"
     case "$section" in
-      Usage)
+      Usage|Examples)
         base_color="$DS_MUTED"
         styled_left="$(style_usage_cmd "$left")"
         ;;
@@ -353,7 +365,7 @@ _help_emit_section() {
     esac
 
     if [ "$TERM_COLS" -lt 80 ]; then
-      if [ "$section" = "Usage" ]; then
+      if [ "$section" = "Usage" ] || [ "$section" = "Examples" ]; then
         _help_print_usage_cmd "$left" "  " "    " "$max_w"
         _help_wrap_lines "$right" "    " "    " $(( max_w - 4 )) $(( max_w - 4 )) "$base_color"
         if [ $(( idx + 1 )) -lt "$n" ]; then printf '\n'; fi
@@ -364,9 +376,10 @@ _help_emit_section() {
       else
         printf '  %s\n' "$styled_left"
         _help_wrap_lines "$right" "    " "    " $(( max_w - 4 )) $(( max_w - 4 )) "$base_color"
+        if [ $(( idx + 1 )) -lt "$n" ]; then printf '\n'; fi
       fi
     else
-      if [ "$section" = "Usage" ]; then
+      if [ "$section" = "Usage" ] || [ "$section" = "Examples" ]; then
         right_vis="${right//\`/}"
         if [ "$TERM_COLS" -ge 96 ] && [ $(( 4 + ${#left} + 2 + ${#right_vis} )) -le "$max_w" ]; then
           pad_len=$(( 45 - ${#left} ))
@@ -402,8 +415,81 @@ _help_emit_section() {
   done
 }
 
+# Format a URL with underline + OSC 8 self-wrapping on interactive color TTYs
+# (visible text remains the full https:// URL so Termux tap/Select URL works).
+_format_tty_url() {
+  local url="$1"
+  if [ "${USE_COLOR:-0}" = "1" ]; then
+    printf '\033]8;;%s\033\\%s\033[4m%s\033[24m%s\033]8;;\033\\' "$url" "$DS_BLUE_300" "$url" "$NC"
+  else
+    printf '%s' "$url"
+  fi
+}
+
+emit_subcmd_help_lines() {
+  local sub="$1" cmd="${DSH_CMD_NAME:-dsh}"
+  case "$sub" in
+    notes)
+      cat <<EOF
+Usage:
+  ${cmd} update notes [FLAGS]                  Show local dsh-termux release notes
+  ${cmd} update notes dsh [FLAGS]              Show upstream @deepseek-ai/dsh release notes
+
+Flags:
+  -v, --version VER   show notes for one exact version (e.g. 3.1.3 or 0.4.0-alpha.1)
+  --since VER         show cumulative versions strictly newer than VER
+  --all               show all recorded versions
+  --lang zh|en        one-shot language override (persist with DSH_LANG=zh|en)
+  -h, --help          show this help
+
+Examples:
+  ${cmd} update notes                          current dsh-termux version
+  ${cmd} update notes --since 3.1.0            cumulative changes since v3.1.0
+  ${cmd} update notes dsh --since 0.3.0-rc.4   upstream dsh changes since 0.3.0-rc.4
+  ${cmd} update notes --lang en                view English release notes once
+EOF
+      ;;
+    node)
+      cat <<EOF
+Usage:
+  ${cmd} update node [-v VER] [--from PATH] [-y]  Update bundled glibc Node.js binary
+
+Flags:
+  -v, --version VER   install an exact Node.js version (e.g. 24.24.0; default: pinned NODE_VERSION)
+  --from PATH         install from a local linux-arm64 Node.js tarball (offline)
+  --force             reinstall even if already at the target version
+  -y, --yes           auto-accept prompts
+  -h, --help          show this help
+EOF
+      ;;
+    patches)
+      cat <<EOF
+Usage:
+  ${cmd} update patches [--from PATH] [--force]   Refresh and re-apply patches only (no npm)
+
+Flags:
+  --from PATH         load patch set from a local dir or dsh-termux-patches.tar.gz (offline)
+  --force             refresh and re-apply even when patch set is already current
+  -y, --yes           auto-accept prompts
+  -h, --help          show this help
+EOF
+      ;;
+    check)
+      cat <<EOF
+Usage:
+  ${cmd} update check                             Check local vs remote versions (read-only)
+
+Flags:
+  -h, --help          show this help
+EOF
+      ;;
+    *) return 1 ;;
+  esac
+}
+
 render_styled_help() {
-  ui_header "Updater Help"
+  local title="${1:-Updater Help}" source_mode="${2:-main}"
+  ui_header "$title"
   local max_w=$(( TERM_COLS - 1 ))
   [ "$max_w" -lt 24 ] && max_w=24
   local raw line section="" seen_content=0
@@ -414,8 +500,12 @@ render_styled_help() {
   local last_idx
 
   while IFS= read -r raw; do
-    line="${raw#\#}"
-    line="${line# }"
+    if [ "$source_mode" = "main" ]; then
+      line="${raw#\#}"
+      line="${line# }"
+    else
+      line="$raw"
+    fi
     if [ -z "$line" ]; then
       if [ "${#sec_items[@]}" -gt 0 ]; then
         _help_emit_section "$section" "$max_w" "${sec_items[@]}"
@@ -444,22 +534,39 @@ render_styled_help() {
       fi
       _help_wrap_lines "$line" "  " "  " $(( max_w - 2 )) $(( max_w - 2 )) "$DS_SUB"
     fi
-  done < <(sed -n '/^# help-begin/,/^# help-end/{//!p;}' "$0")
+  done < <(
+    if [ "$source_mode" = "main" ]; then
+      sed -n '/^# help-begin/,/^# help-end/{//!p;}' "$0"
+    else
+      emit_subcmd_help_lines "$source_mode"
+    fi
+  )
 
   if [ "${#sec_items[@]}" -gt 0 ]; then
     _help_emit_section "$section" "$max_w" "${sec_items[@]}"
   fi
 
+  local docs_url="https://github.com/${REPO}" styled_docs
+  styled_docs="$(_format_tty_url "$docs_url")"
   if [ $(( 8 + 19 + ${#REPO} )) -gt "$max_w" ]; then
-    printf '\n  %sDocs:%s\n    %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+    printf '\n  %sDocs:%s\n    %s\n\n' "$DS_MUTED" "$NC" "$styled_docs"
   else
-    printf '\n  %sDocs:%s %shttps://github.com/%s%s\n\n' "$DS_MUTED" "$NC" "$DS_BLUE_300" "$REPO" "$NC"
+    printf '\n  %sDocs:%s %s\n\n' "$DS_MUTED" "$NC" "$styled_docs"
   fi
 }
 
 usage() {
+  case "${SUBCMD:-dsh}" in
+    node|patches|check|notes)
+      if [ "$USE_COLOR" = "1" ] && [ -t 2 ]; then
+        render_styled_help "Updater Help · ${SUBCMD}" "$SUBCMD" >&2
+      else
+        emit_subcmd_help_lines "$SUBCMD" >&2
+      fi
+      exit 0 ;;
+  esac
   if [ "$USE_COLOR" = "1" ] && [ -t 2 ]; then
-    render_styled_help >&2
+    render_styled_help "Updater Help" "main" >&2
   else
     sed -n '/^# help-begin/,/^# help-end/{//!p;}' "$0" >&2
   fi
@@ -468,8 +575,19 @@ usage() {
 
 if [ $# -gt 0 ]; then
   case "$1" in
-    node|patches|check) SUBCMD="$1"; shift ;;
-    help) usage ;;
+    node|patches|check|notes|_wrapper-check) SUBCMD="$1"; shift ;;
+    help)
+      shift
+      case "${1:-}" in
+        node|patches|check|notes) SUBCMD="$1" ;;
+      esac
+      usage ;;
+  esac
+fi
+
+if [ "$SUBCMD" = "notes" ] && [ $# -gt 0 ]; then
+  case "$1" in
+    dsh|termux) NOTES_TARGET="$1"; shift ;;
   esac
 fi
 
@@ -485,6 +603,17 @@ while [ $# -gt 0 ]; do
     --from)
       [ $# -ge 2 ] || { ui_err "Usage" "--from requires a path"; ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."; exit 2; }
       FROM_PATH="$2"; shift ;;
+    --since)
+      [ $# -ge 2 ] || { ui_err "Usage" "--since requires a version"; ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."; exit 2; }
+      SINCE_VER="$2"; shift ;;
+    --all) SHOW_ALL=1 ;;
+    --lang)
+      [ $# -ge 2 ] || { ui_err "Usage" "--lang requires 'zh' or 'en'"; ui_hint "Run '${DSH_CMD_NAME:-dsh} update -h' for usage."; exit 2; }
+      case "$2" in
+        zh|en) NOTES_LANG="$2" ;;
+        *) ui_err "Usage" "invalid --lang value '$2' (expected 'zh' or 'en')"; exit 2 ;;
+      esac
+      shift ;;
     --force) FORCE=1 ;;
     -h|--help) usage ;;
     *)
@@ -553,6 +682,7 @@ machinery_signature() {
     cat "$dir/VERSION" 2>/dev/null
     cat "$dir/NODE_VERSION" 2>/dev/null || true
     cat "$dir/lib/common.sh" "$dir/lib/patches.sh" "$dir/scripts/update.sh" 2>/dev/null
+    cat "$dir/lib/changelog.mjs" "$dir/CHANGELOG.md" "$dir/CHANGELOG.en.md" 2>/dev/null || true
     cat "$dir"/patches/*.mjs "$dir"/patches/*.patch 2>/dev/null || true
   } | cksum
 }
@@ -601,6 +731,12 @@ validate_patch_set() {
     echo "!! syntax error in staged patches/rules.mjs: $dir" >&2
     return 1
   }
+  if [ -f "$dir/lib/changelog.mjs" ]; then
+    run_glibc_node "$node_exec" --check "$dir/lib/changelog.mjs" || {
+      echo "!! syntax error in staged lib/changelog.mjs: $dir" >&2
+      return 1
+    }
+  fi
   DSH_PATCH_RULES="$dir/patches/rules.mjs" run_glibc_node "$node_exec" "$dir/patches/apply.mjs" check-rules >/dev/null || {
     echo "!! staged patches/rules.mjs failed check-rules: $dir" >&2
     return 1
@@ -615,6 +751,8 @@ stage_patch_set() {
       cp -R "$FROM_PATH/lib" "$FROM_PATH/scripts" "$FROM_PATH/patches" "$dest/" 2>/dev/null || true
       cp "$FROM_PATH/VERSION" "$dest/" 2>/dev/null || true
       [ -f "$FROM_PATH/NODE_VERSION" ] && cp "$FROM_PATH/NODE_VERSION" "$dest/" 2>/dev/null || true
+      [ -f "$FROM_PATH/CHANGELOG.md" ] && cp "$FROM_PATH/CHANGELOG.md" "$dest/" 2>/dev/null || true
+      [ -f "$FROM_PATH/CHANGELOG.en.md" ] && cp "$FROM_PATH/CHANGELOG.en.md" "$dest/" 2>/dev/null || true
     elif [ -f "$FROM_PATH" ]; then
       tar -xzf "$FROM_PATH" -C "$dest" lib scripts patches VERSION 2>/dev/null || {
         echo "!! --from: $FROM_PATH is not a valid patch-set tarball" >&2
@@ -622,6 +760,10 @@ stage_patch_set() {
       }
       tar -xzf "$FROM_PATH" -C "$dest" NODE_VERSION 2>/dev/null \
         || tar -xzf "$FROM_PATH" -C "$dest" ./NODE_VERSION 2>/dev/null || true
+      tar -xzf "$FROM_PATH" -C "$dest" CHANGELOG.md 2>/dev/null \
+        || tar -xzf "$FROM_PATH" -C "$dest" ./CHANGELOG.md 2>/dev/null || true
+      tar -xzf "$FROM_PATH" -C "$dest" CHANGELOG.en.md 2>/dev/null \
+        || tar -xzf "$FROM_PATH" -C "$dest" ./CHANGELOG.en.md 2>/dev/null || true
     else
       echo "!! --from: path not found: $FROM_PATH" >&2
       return 1
@@ -648,6 +790,10 @@ stage_patch_set() {
   }
   tar -xzf "$pkg" -C "$dest" NODE_VERSION 2>/dev/null \
     || tar -xzf "$pkg" -C "$dest" ./NODE_VERSION 2>/dev/null || true
+  tar -xzf "$pkg" -C "$dest" CHANGELOG.md 2>/dev/null \
+    || tar -xzf "$pkg" -C "$dest" ./CHANGELOG.md 2>/dev/null || true
+  tar -xzf "$pkg" -C "$dest" CHANGELOG.en.md 2>/dev/null \
+    || tar -xzf "$pkg" -C "$dest" ./CHANGELOG.en.md 2>/dev/null || true
 }
 
 stage_and_validate_patch_set() {
@@ -672,6 +818,507 @@ rewrite_launcher() {
   write_dsh_wrapper "$wrapper" "$NODE_BIN" "$dsh_bin" "$updater" "$BIN_DIR"
   mkdir -p "$BIN_DIR"
   ln -sf "$wrapper" "$BIN_DIR/dsh"
+}
+
+# --- Release notes helpers & subcommand: notes -------------------------------
+
+_changelog_script() {
+  if [ -f "$RUNTIME_DIR/lib/changelog.mjs" ]; then
+    printf '%s\n' "$RUNTIME_DIR/lib/changelog.mjs"
+  elif [ -f "$BASE_DIR/lib/changelog.mjs" ]; then
+    printf '%s\n' "$BASE_DIR/lib/changelog.mjs"
+  fi
+}
+
+# Priority: --lang (one-shot) > DSH_LANG (env) > Android getprop > LC_ALL/LANG > en.
+_resolve_notes_lang() {
+  local raw="" gp=""
+  if [ -n "${NOTES_LANG:-}" ]; then
+    raw="$NOTES_LANG"
+  elif [ -n "${DSH_LANG:-}" ]; then
+    raw="$DSH_LANG"
+  else
+    if command -v getprop >/dev/null 2>&1; then
+      gp="getprop"
+    elif [ -x /system/bin/getprop ]; then
+      gp="/system/bin/getprop"
+    fi
+    if [ -n "$gp" ]; then
+      raw="$("$gp" persist.sys.locale 2>/dev/null || true)"
+      [ -n "$raw" ] || raw="$("$gp" persist.sys.language 2>/dev/null || true)"
+      [ -n "$raw" ] || raw="$("$gp" ro.product.locale 2>/dev/null || true)"
+    fi
+    [ -n "$raw" ] || raw="${LC_ALL:-${LANG:-}}"
+  fi
+  case "$raw" in
+    zh*|ZH*) printf 'zh\n' ;;
+    *)       printf 'en\n' ;;
+  esac
+}
+
+_changelog_file() {
+  local lang="${1:-$(_resolve_notes_lang)}"
+  local primary="CHANGELOG.md" fallback="CHANGELOG.en.md"
+  if [ "$lang" = "en" ]; then
+    primary="CHANGELOG.en.md"
+    fallback="CHANGELOG.md"
+  fi
+  local name
+  for name in "$primary" "$fallback"; do
+    if [ -f "$RUNTIME_DIR/$name" ]; then
+      printf '%s\n' "$RUNTIME_DIR/$name"
+      return 0
+    elif [ -f "$BASE_DIR/$name" ]; then
+      printf '%s\n' "$BASE_DIR/$name"
+      return 0
+    fi
+  done
+}
+
+# Fetch/refresh CI-compiled upstream dsh changelog from the orphan `upstream-notes`
+# branch (plain CDN GET, never touches api.github.com), falling back to local cache.
+_upstream_changelog_file() {
+  local lang="${1:-$(_resolve_notes_lang)}" want_ver="${2:-}"
+  local name="UPSTREAM_CHANGELOG.md"
+  [ "$lang" = "en" ] && name="UPSTREAM_CHANGELOG.en.md"
+
+  local cached=""
+  if [ -f "$RUNTIME_DIR/$name" ]; then
+    cached="$RUNTIME_DIR/$name"
+  elif [ -f "$BASE_DIR/$name" ]; then
+    cached="$BASE_DIR/$name"
+  fi
+
+  local need_fetch=0 ttl="${DSH_UPSTREAM_NOTES_TTL:-21600}"
+  if [ -z "$cached" ]; then
+    need_fetch=1
+  elif [ -n "$want_ver" ] && ! grep -qE "^## v${want_ver//./\\.}( |\$)" "$cached" 2>/dev/null; then
+    need_fetch=1
+  elif [[ "$ttl" =~ ^[1-9][0-9]*$ ]]; then
+    local now mtime=0
+    now="$(date +%s 2>/dev/null || echo 0)"
+    mtime="$(stat -c %Y "$cached" 2>/dev/null || stat -f %m "$cached" 2>/dev/null || echo 0)"
+    if [ "$now" -gt 0 ] && [ "$mtime" -gt 0 ] && [ $(( now - mtime )) -ge "$ttl" ]; then
+      need_fetch=1
+    fi
+  fi
+
+  if [ "$need_fetch" = "1" ] && [ "${DSH_UPSTREAM_NOTES_OFFLINE:-0}" != "1" ]; then
+    local base_url="${DSH_UPSTREAM_NOTES_BASE_URL:-https://raw.githubusercontent.com/${REPO}/upstream-notes}"
+    local target_dir="$RUNTIME_DIR" tmp=""
+    [ -d "$target_dir" ] && [ -w "$target_dir" ] || target_dir="${TMPDIR:-$HOME/.cache/dsh-termux}"
+    mkdir -p "$target_dir" 2>/dev/null || true
+    tmp="$(mktemp "$target_dir/.upstream-notes.XXXXXX" 2>/dev/null || true)"
+    if [ -n "$tmp" ]; then
+      if curl -fsSL --connect-timeout 2 --max-time 4 "${base_url}/${name}" -o "$tmp" 2>/dev/null \
+        && grep -q '^## v' "$tmp" 2>/dev/null; then
+        if [ "$target_dir" = "$RUNTIME_DIR" ] && mv -f "$tmp" "$RUNTIME_DIR/$name" 2>/dev/null; then
+          cached="$RUNTIME_DIR/$name"
+        else
+          mv -f "$tmp" "$target_dir/$name" 2>/dev/null && cached="$target_dir/$name" || rm -f "$tmp" 2>/dev/null || true
+        fi
+      else
+        rm -f "$tmp" 2>/dev/null || true
+      fi
+    fi
+  fi
+
+  [ -n "$cached" ] && [ -f "$cached" ] && printf '%s\n' "$cached"
+}
+
+_run_changelog_node() {
+  if [ -n "${DSH_PATCH_NODE:-}" ] && [ -x "$DSH_PATCH_NODE" ]; then
+    "$DSH_PATCH_NODE" "$@"
+  elif [ -x "$NODE_BIN" ]; then
+    run_glibc_node "$NODE_BIN" "$@"
+  elif command -v node >/dev/null 2>&1; then
+    node "$@"
+  else
+    return 1
+  fi
+}
+
+_render_fallback_link() {
+  local title="$1" url="$2"
+  local cols="${TERM_COLS:-60}" styled_url
+  styled_url="$(_format_tty_url "$url")"
+  if [ "$cols" -lt 64 ]; then
+    printf ' %s▸%s %s%s%s%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$title" "$NC"
+    printf '   %s╰%s %s\n\n' "$DS_DIM" "$NC" "$styled_url"
+  else
+    printf '  %s▸%s %s%s%s%s\n' "$DS_BLUE_450" "$NC" "$BOLD" "$DS_TEXT" "$title" "$NC"
+    printf '    %s╰%s  %s\n\n' "$DS_DIM" "$NC" "$styled_url"
+  fi
+}
+
+show_termux_update_notes() {
+  local old_ver="${1:-}" new_ver="${2:-}"
+  [ "${DSH_NO_CHANGELOG:-0}" = "1" ] && return 0
+  [ -n "$new_ver" ] && [ "$new_ver" != "unknown" ] || return 0
+  [ "$old_ver" != "$new_ver" ] || return 0
+  local lang script file
+  lang="$(_resolve_notes_lang)"
+  script="$(_changelog_script || true)"
+  file="$(_changelog_file "$lang" || true)"
+  [ -n "$script" ] && [ -n "$file" ] || return 0
+
+  local old_clean="${old_ver#v}" new_clean="${new_ver#v}"
+  local title url cmd="${DSH_CMD_NAME:-dsh}"
+  local -a args=(local "$file" --to "$new_ver" --mode summary)
+  if _dsh_semver_parts "$old_clean" >/dev/null 2>&1; then
+    args+=(--since "$old_clean")
+    title="What's New · dsh-termux (v${old_clean} -> v${new_clean})"
+    url="https://github.com/${REPO}/compare/v${old_clean}...v${new_clean}"
+  else
+    title="What's New · dsh-termux (v${new_clean})"
+    url="https://github.com/${REPO}/releases/tag/v${new_clean}"
+  fi
+  args+=(
+    --render --width "$TERM_COLS" --color "${USE_COLOR:-0}" --truecolor "${USE_TRUECOLOR:-0}"
+    --title "$title" --footer-label "Full:" --footer-cmd "${cmd} update notes" --footer-url "$url"
+  )
+
+  local rendered
+  rendered="$(_run_changelog_node "$script" "${args[@]}" 2>/dev/null || true)"
+  [ -n "$rendered" ] || return 0
+  printf '%s\n\n' "$rendered"
+}
+
+show_upstream_update_notes() {
+  local old_ver="${1:-}" new_ver="${2:-}"
+  [ "${DSH_NO_CHANGELOG:-0}" = "1" ] && return 0
+  [ -n "$new_ver" ] && [ "$new_ver" != "unknown" ] || return 0
+  [ "$old_ver" != "$new_ver" ] || return 0
+
+  local old_clean="${old_ver#v}" new_clean="${new_ver#v}" link label cmd="${DSH_CMD_NAME:-dsh}"
+  if _dsh_semver_parts "$old_clean" >/dev/null 2>&1; then
+    link="https://github.com/${UPSTREAM_REPO}/compare/dsh-v${old_clean}...dsh-v${new_clean}"
+    label="What's New · @deepseek-ai/dsh (${old_clean} -> ${new_clean})"
+  else
+    link="https://github.com/${UPSTREAM_REPO}/releases/tag/dsh-v${new_clean}"
+    label="What's New · @deepseek-ai/dsh (${new_clean})"
+  fi
+
+  local lang script ufile rendered=""
+  lang="$(_resolve_notes_lang)"
+  script="$(_changelog_script || true)"
+  ufile="$(_upstream_changelog_file "$lang" "$new_clean" || true)"
+  if [ -n "$script" ] && [ -n "$ufile" ]; then
+    local -a args=(local "$ufile" --to "$new_clean" --mode summary)
+    if _dsh_semver_parts "$old_clean" >/dev/null 2>&1; then
+      args+=(--since "$old_clean")
+    fi
+    args+=(
+      --render --width "$TERM_COLS" --color "${USE_COLOR:-0}" --truecolor "${USE_TRUECOLOR:-0}"
+      --title "$label" --footer-label "Full:" --footer-cmd "${cmd} update notes dsh" --footer-url "$link"
+    )
+    rendered="$(_run_changelog_node "$script" "${args[@]}" 2>/dev/null || true)"
+  fi
+
+  if [ -n "$rendered" ]; then
+    printf '%s\n\n' "$rendered"
+  else
+    _render_fallback_link "$label" "$link"
+  fi
+  return 0
+}
+
+# One-time self-heal for v3.1.3 runtimes whose old dsh_install_machinery did not
+# copy lib/changelog.mjs or CHANGELOG*.md during the first-hop upgrade.
+_ensure_local_changelog_assets() {
+  local work="$1"
+  local have_script have_file heal_stage
+  have_script="$(_changelog_script || true)"
+  have_file="$(_changelog_file || true)"
+  [ -n "$have_script" ] && [ -n "$have_file" ] && return 0
+  [ "${DSH_NO_CHANGELOG:-0}" = "1" ] && return 1
+  [ -z "$FROM_PATH" ] || return 1
+
+  heal_stage="$work/heal-stage"
+  stage_patch_set "$heal_stage" "$work" || return 1
+  mkdir -p "$RUNTIME_DIR/lib" || return 1
+  if [ -z "$have_script" ] && [ -f "$heal_stage/lib/changelog.mjs" ]; then
+    dsh_atomic_install_file "$heal_stage/lib/changelog.mjs" "$RUNTIME_DIR/lib/changelog.mjs" || return 1
+  fi
+  if [ -f "$heal_stage/CHANGELOG.md" ]; then
+    dsh_atomic_install_file "$heal_stage/CHANGELOG.md" "$RUNTIME_DIR/CHANGELOG.md" || return 1
+  fi
+  if [ -f "$heal_stage/CHANGELOG.en.md" ]; then
+    dsh_atomic_install_file "$heal_stage/CHANGELOG.en.md" "$RUNTIME_DIR/CHANGELOG.en.md" || return 1
+  fi
+  [ -n "$(_changelog_script || true)" ] && [ -n "$(_changelog_file || true)" ]
+}
+
+cmd_notes() {
+  ui_header "Release Notes"
+  local lang script file target_ver out cmd="${DSH_CMD_NAME:-dsh}" work=""
+  lang="$(_resolve_notes_lang)"
+  script="$(_changelog_script || true)"
+
+  if [ "$NOTES_TARGET" = "dsh" ]; then
+    target_ver="${SPEC:-$(local_dsh_version 2>/dev/null || true)}"
+    if [ -z "$target_ver" ] || [ "$target_ver" = "unknown" ]; then
+      target_ver="$(_read_installed_dsh_version_fast 2>/dev/null || true)"
+    fi
+    local want_clean=""
+    [ -n "$target_ver" ] && [ "$target_ver" != "unknown" ] && want_clean="${target_ver#v}"
+    file="$(_upstream_changelog_file "$lang" "$want_clean" || true)"
+    if [ -z "$script" ] || [ -z "$file" ]; then
+      local url="https://github.com/${UPSTREAM_REPO}/releases"
+      [ -n "$want_clean" ] && url="https://github.com/${UPSTREAM_REPO}/releases/tag/dsh-v${want_clean}"
+      _render_fallback_link "Release Notes · @deepseek-ai/dsh${want_clean:+ (${want_clean})}" "$url"
+      return 0
+    fi
+    local -a uargs=(local "$file" --mode full --fallback-latest)
+    if [ "$SHOW_ALL" = "1" ]; then
+      uargs+=(--all)
+    elif [ -n "$SINCE_VER" ]; then
+      uargs+=(--since "$SINCE_VER")
+      [ -n "$SPEC" ] && uargs+=(--to "$SPEC")
+    elif [ -n "$want_clean" ]; then
+      uargs+=(--to "$want_clean")
+    fi
+    uargs+=(
+      --render --width "$TERM_COLS" --color "${USE_COLOR:-0}" --truecolor "${USE_TRUECOLOR:-0}"
+      --footer-label "Upstream:" --footer-url "https://github.com/${UPSTREAM_REPO}/releases"
+    )
+    out="$(_run_changelog_node "$script" "${uargs[@]}" 2>/dev/null || true)"
+    if [ -z "$out" ]; then
+      _render_fallback_link "Release Notes · @deepseek-ai/dsh" "https://github.com/${UPSTREAM_REPO}/releases"
+      return 0
+    fi
+    printf '%s\n\n' "$out"
+    return 0
+  fi
+
+  file="$(_changelog_file "$lang" || true)"
+  if [ -z "$script" ] || [ -z "$file" ]; then
+    make_work_dir work "notes-heal"
+    run_with_spinner "Installing missing release notes..." "$work/heal.log" \
+      _ensure_local_changelog_assets "$work" || true
+    script="$(_changelog_script || true)"
+    file="$(_changelog_file "$lang" || true)"
+  fi
+  if [ -z "$script" ] || [ -z "$file" ]; then
+    ui_err "Notes" "Local CHANGELOG.md or lib/changelog.mjs not found."
+    ui_hint "Run '${cmd} update patches --force' once, or view online: https://github.com/${REPO}/releases"
+    exit 1
+  fi
+
+  target_ver="${SPEC:-$(local_project_version)}"
+  local -a args=(local "$file" --mode full --fallback-latest)
+  if [ "$SHOW_ALL" = "1" ]; then
+    args+=(--all)
+  elif [ -n "$SINCE_VER" ]; then
+    args+=(--since "$SINCE_VER")
+    [ -n "$SPEC" ] && args+=(--to "$SPEC")
+  elif [ -n "$target_ver" ] && [ "$target_ver" != "unknown" ]; then
+    args+=(--to "$target_ver")
+  fi
+  args+=(
+    --render --width "$TERM_COLS" --color "${USE_COLOR:-0}" --truecolor "${USE_TRUECOLOR:-0}"
+    --footer-label "Upstream dsh:" --footer-cmd "${cmd} update notes dsh" --footer-url "https://github.com/${UPSTREAM_REPO}/releases"
+  )
+  out="$(_run_changelog_node "$script" "${args[@]}" 2>/dev/null || true)"
+  if [ -z "$out" ]; then
+    ui_warn "Notes" "No matching entries in $(basename "$file")."
+    exit 1
+  fi
+  printf '%s\n\n' "$out"
+}
+
+# --- Synchronous launch-time wrapper update check (_wrapper-check) -----------
+
+_update_check_file() {
+  printf '%s/.update-check\n' "$RUNTIME_DIR"
+}
+
+_read_installed_dsh_version_fast() {
+  local pkg="$APP_DIR/node_modules/@deepseek-ai/dsh/package.json"
+  [ -f "$pkg" ] || { printf 'unknown\n'; return 0; }
+  sed '1s/^/ /' "$pkg" \
+    | sed -n 's/.*[[:space:]{,]"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
+    | head -n 1
+}
+
+_parse_dist_tag_field() {
+  local json="$1" key="$2"
+  printf '%s' "$json" \
+    | sed -n "s/.*\"${key}\"[[:space:]]*:[[:space:]]*\"\([^\"]*\)\".*/\1/p" \
+    | head -n 1
+}
+
+_read_update_check_state() {
+  local file="$1" k v
+  CHECKED_AT=0
+  SEEN_TERMUX=""
+  SEEN_DSH_LATEST=""
+  SEEN_DSH_NEXT=""
+  SEEN_DSH_ALPHA=""
+  [ -f "$file" ] || return 0
+  while IFS='=' read -r k v || [ -n "$k" ]; do
+    case "$k" in
+      CHECKED_AT)      [[ "$v" =~ ^[0-9]+$ ]] && CHECKED_AT="$v" ;;
+      SEEN_TERMUX)     SEEN_TERMUX="$v" ;;
+      SEEN_DSH_LATEST) SEEN_DSH_LATEST="$v" ;;
+      SEEN_DSH_NEXT)   SEEN_DSH_NEXT="$v" ;;
+      SEEN_DSH_ALPHA)  SEEN_DSH_ALPHA="$v" ;;
+    esac
+  done < "$file"
+}
+
+_write_update_check_state() {
+  local file="$1" dir tmp
+  dir="$(dirname "$file")"
+  mkdir -p "$dir" 2>/dev/null || return 0
+  tmp="$(mktemp "$dir/.update-check.XXXXXX" 2>/dev/null)" || return 0
+  {
+    printf 'CHECKED_AT=%s\n' "${CHECKED_AT:-0}"
+    printf 'SEEN_TERMUX=%s\n' "${SEEN_TERMUX:-}"
+    printf 'SEEN_DSH_LATEST=%s\n' "${SEEN_DSH_LATEST:-}"
+    printf 'SEEN_DSH_NEXT=%s\n' "${SEEN_DSH_NEXT:-}"
+    printf 'SEEN_DSH_ALPHA=%s\n' "${SEEN_DSH_ALPHA:-}"
+  } > "$tmp" 2>/dev/null && mv "$tmp" "$file" 2>/dev/null || rm -f "$tmp" 2>/dev/null || true
+}
+
+_sync_update_check_snapshot() {
+  local new_termux="${1:-}" tags_json="${2:-}" installed_dsh="${3:-}"
+  local state_file CHECKED_AT SEEN_TERMUX SEEN_DSH_LATEST SEEN_DSH_NEXT SEEN_DSH_ALPHA
+  state_file="$(_update_check_file)"
+  _read_update_check_state "$state_file"
+  [ -n "$new_termux" ] && SEEN_TERMUX="v${new_termux#v}"
+  if [ -n "$tags_json" ]; then
+    local val
+    val="$(_parse_dist_tag_field "$tags_json" latest || true)"; [ -n "$val" ] && SEEN_DSH_LATEST="$val"
+    val="$(_parse_dist_tag_field "$tags_json" next || true)"; [ -n "$val" ] && SEEN_DSH_NEXT="$val"
+    val="$(_parse_dist_tag_field "$tags_json" alpha || true)"; [ -n "$val" ] && SEEN_DSH_ALPHA="$val"
+  elif [ -n "$installed_dsh" ] && [ "$installed_dsh" != "unknown" ]; then
+    # Keep snapshots aligned when upgrading via -v without dist-tags JSON.
+    [ "$SEEN_DSH_LATEST" = "$installed_dsh" ] || [ -z "$SEEN_DSH_LATEST" ] && SEEN_DSH_LATEST="$installed_dsh"
+  fi
+  CHECKED_AT="$(date +%s 2>/dev/null || echo 0)"
+  _write_update_check_state "$state_file"
+}
+
+cmd_wrapper_check() {
+  [ "${DSH_NO_UPDATE_CHECK:-0}" = "1" ] && return 0
+  [ -d "$RUNTIME_DIR" ] || return 0
+
+  local state_file now ttl="${DSH_UPDATE_CHECK_TTL:-0}"
+  local CHECKED_AT SEEN_TERMUX SEEN_DSH_LATEST SEEN_DSH_NEXT SEEN_DSH_ALPHA
+  state_file="$(_update_check_file)"
+  _read_update_check_state "$state_file"
+  now="$(date +%s 2>/dev/null || echo 0)"
+  if [[ "$ttl" =~ ^[1-9][0-9]*$ ]] && [ "$CHECKED_AT" -gt 0 ] && [ $(( now - CHECKED_AT )) -lt "$ttl" ]; then
+    return 0
+  fi
+
+  local latest_url tags_url loc remote_termux="" tags_json=""
+  latest_url="${DSH_RELEASE_LATEST_URL:-https://github.com/$REPO/releases/latest}"
+  tags_url="${DSH_NPM_DIST_TAGS_URL:-https://registry.npmjs.org/-/package/@deepseek-ai%2Fdsh/dist-tags}"
+  loc="$(curl -sIo /dev/null --connect-timeout 2 --max-time 3 -w '%{redirect_url}' "$latest_url" 2>/dev/null || true)"
+  case "${loc##*/}" in
+    v*) remote_termux="${loc##*/}" ;;
+  esac
+  tags_json="$(curl -fsSL --connect-timeout 2 --max-time 3 "$tags_url" 2>/dev/null || true)"
+  if [ -z "$remote_termux" ] && [ -z "$tags_json" ]; then
+    return 0
+  fi
+
+  local local_ver installed_dsh cmd="${DSH_CMD_NAME:-dsh}" cols="${TERM_COLS:-60}"
+  local_ver="$(local_project_version)"
+  installed_dsh="$(_read_installed_dsh_version_fast)"
+  [ -n "$installed_dsh" ] || installed_dsh="unknown"
+
+  if [ -n "$remote_termux" ] && [ "$remote_termux" != "v${local_ver}" ] && [ "$remote_termux" != "$SEEN_TERMUX" ]; then
+    local cmp_rc=0
+    if _dsh_semver_parts "${remote_termux#v}" >/dev/null 2>&1 && _dsh_semver_parts "$local_ver" >/dev/null 2>&1; then
+      dsh_version_cmp "${remote_termux#v}" "$local_ver" || cmp_rc=$?
+      if [ "$cmp_rc" = "1" ]; then
+        if [ "$cols" -lt 64 ]; then
+          printf ' %s!%s %sdsh-termux%s %sv%s -> %s%s\n   %srun:%s %s%s update patches%s\n' \
+            "$DS_AMBER" "$NC" "$DS_TEXT" "$NC" "$DS_MUTED" "$local_ver" "$remote_termux" "$NC" \
+            "$DS_MUTED" "$NC" "$DS_BLUE_300" "$cmd" "$NC"
+        else
+          printf '  %s!%s  %sdsh-termux%s %sv%s -> %s%s  %s(run: %s update patches)%s\n' \
+            "$DS_AMBER" "$NC" "$DS_TEXT" "$NC" "$DS_MUTED" "$local_ver" "$remote_termux" "$NC" \
+            "$DS_MUTED" "$cmd" "$NC"
+        fi
+        SEEN_TERMUX="$remote_termux"
+      fi
+    fi
+  fi
+
+  if [ -n "$tags_json" ]; then
+    local r_latest r_next r_alpha had_seed=0
+    r_latest="$(_parse_dist_tag_field "$tags_json" latest || true)"
+    r_next="$(_parse_dist_tag_field "$tags_json" next || true)"
+    r_alpha="$(_parse_dist_tag_field "$tags_json" alpha || true)"
+    if [ -n "$SEEN_DSH_LATEST" ] || [ -n "$SEEN_DSH_NEXT" ] || [ -n "$SEEN_DSH_ALPHA" ]; then
+      had_seed=1
+    fi
+    if [ "$had_seed" = "0" ]; then
+      [ -n "$r_latest" ] && SEEN_DSH_LATEST="$r_latest"
+      [ -n "$r_next" ] && SEEN_DSH_NEXT="$r_next"
+      [ -n "$r_alpha" ] && SEEN_DSH_ALPHA="$r_alpha"
+    else
+      local -a chg_tags=() chg_vers=()
+      local t r_val s_val
+      for t in latest next alpha; do
+        case "$t" in
+          latest) r_val="$r_latest"; s_val="$SEEN_DSH_LATEST" ;;
+          next)   r_val="$r_next";   s_val="$SEEN_DSH_NEXT" ;;
+          alpha)  r_val="$r_alpha";  s_val="$SEEN_DSH_ALPHA" ;;
+        esac
+        [ -n "$r_val" ] || continue
+        if [ "$r_val" != "$s_val" ] && [ "$r_val" != "$installed_dsh" ]; then
+          chg_tags+=("$t")
+          chg_vers+=("$r_val")
+          case "$t" in
+            latest) SEEN_DSH_LATEST="$r_val" ;;
+            next)   SEEN_DSH_NEXT="$r_val" ;;
+            alpha)  SEEN_DSH_ALPHA="$r_val" ;;
+          esac
+        elif [ "$r_val" = "$installed_dsh" ]; then
+          case "$t" in
+            latest) SEEN_DSH_LATEST="$r_val" ;;
+            next)   SEEN_DSH_NEXT="$r_val" ;;
+            alpha)  SEEN_DSH_ALPHA="$r_val" ;;
+          esac
+        fi
+      done
+      if [ "${#chg_tags[@]}" -eq 1 ]; then
+        if [ "$cols" -lt 64 ]; then
+          printf ' %s!%s %sdsh %s%s -> %s%s%s\n   %srun:%s %s%s update -t %s%s\n' \
+            "$DS_AMBER" "$NC" "$DS_TEXT" "${chg_tags[0]}" "$NC" "$DS_BLUE_300" "${chg_vers[0]}" "$NC" \
+            "$DS_MUTED" "$NC" "$DS_BLUE_300" "$cmd" "${chg_tags[0]}" "$NC"
+        else
+          printf '  %s!%s  %sdsh update (%s):%s %s%s%s  %s(installed: %s · run: %s update -t %s)%s\n' \
+            "$DS_AMBER" "$NC" "$DS_TEXT" "${chg_tags[0]}" "$NC" "$DS_BLUE_300" "${chg_vers[0]}" "$NC" \
+            "$DS_MUTED" "$installed_dsh" "$cmd" "${chg_tags[0]}" "$NC"
+        fi
+      elif [ "${#chg_tags[@]}" -gt 1 ]; then
+        local summary="" i
+        for i in "${!chg_tags[@]}"; do
+          [ -n "$summary" ] && summary+=", "
+          summary+="${chg_tags[i]} ${chg_vers[i]}"
+        done
+        if [ "$cols" -lt 64 ]; then
+          printf ' %s!%s %sdsh:%s %s\n   %srun:%s %s%s update%s\n' \
+            "$DS_AMBER" "$NC" "$DS_TEXT" "$NC" "$summary" \
+            "$DS_MUTED" "$NC" "$DS_BLUE_300" "$cmd" "$NC"
+        else
+          printf '  %s!%s  %sdsh updates:%s %s  %s(installed: %s · run: %s update)%s\n' \
+            "$DS_AMBER" "$NC" "$DS_TEXT" "$NC" "$summary" \
+            "$DS_MUTED" "$installed_dsh" "$cmd" "$NC"
+        fi
+      fi
+    fi
+  fi
+
+  CHECKED_AT="$now"
+  _write_update_check_state "$state_file"
+  return 0
 }
 
 # --- Subcommand: check -------------------------------------------------------
@@ -831,6 +1478,8 @@ cmd_patches() {
 
   print_completion "$new_ver" "patches v${old_ver} -> v${new_ver}" \
     "dsh $(local_dsh_version) · Node v$(local_node_version)" "patches"
+  _sync_update_check_snapshot "$new_ver" "" "" || true
+  show_termux_update_notes "$old_ver" "$new_ver" || true
 }
 
 # --- Subcommand: node --------------------------------------------------------
@@ -1020,6 +1669,7 @@ auto_refresh_machinery() {
   ui_ok "Patch set" "v${local_ver} -> ${latest_tag} (restarting updater)"
   cleanup
   export DSH_UPDATER_REFRESHED=1
+  export DSH_UPDATER_REFRESHED_FROM="$local_ver"
   exec bash "$RUNTIME_DIR/scripts/update.sh" "${ORIG_ARGV[@]}"
 }
 
@@ -1301,15 +1951,27 @@ cmd_dsh() {
 
   print_completion "$proj_ver" "dsh ${current_ver} -> ${new_ver}" \
     "Node v${node_ver} · Termux arm64" "dsh"
+  _sync_update_check_snapshot "$proj_ver" "${tags_json:-}" "$new_ver" || true
+  if [ "${DSH_UPDATER_REFRESHED:-0}" = "1" ] && { [ -z "$(_changelog_script || true)" ] || [ -z "$(_changelog_file || true)" ]; }; then
+    _ensure_local_changelog_assets "$work" >/dev/null 2>&1 || true
+  fi
+  if [ -n "${DSH_UPDATER_REFRESHED_FROM:-}" ] && [ "$DSH_UPDATER_REFRESHED_FROM" != "$proj_ver" ]; then
+    show_termux_update_notes "$DSH_UPDATER_REFRESHED_FROM" "$proj_ver" || true
+  fi
+  if [ "$current_ver" != "$new_ver" ] && [ "$down_rc" != "2" ]; then
+    show_upstream_update_notes "$current_ver" "$new_ver" || true
+  fi
 }
 
 # Single compound block so bash parses through exit before self-updates run.
 {
   case "$SUBCMD" in
-    check)   cmd_check ;;
-    node)    cmd_node ;;
-    patches) cmd_patches ;;
-    dsh)     cmd_dsh ;;
+    check)          cmd_check ;;
+    node)           cmd_node ;;
+    patches)        cmd_patches ;;
+    notes)          cmd_notes ;;
+    _wrapper-check) cmd_wrapper_check ;;
+    dsh)            cmd_dsh ;;
   esac
   exit $?
 }

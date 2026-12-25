@@ -1,0 +1,86 @@
+<!--
+dsh-termux 累积更新日志（单一事实源，面向用户精简撰写；底层实现细节见 PATCHES.md）：
+- 每次发版前在顶部追加 `## vX.Y.Z (YYYY-MM-DD)` 区块（最新在前）。
+- 一级 `- ` 条目保持简短（跨版本更新摘要展示给终端用户）；缩进 `  - ` 子条目为补充说明，仅在 `dsh update notes` 完整视图中展示。
+- `### 升级提示` / `### 升级注意` 区块中的一级条目在跨版本摘要中会优先保留并高亮提示。
+- 推送 `release` 分支或手动触发 `release.yml` 时，CI 自动截取对应 `v<VERSION>` 区块作为 GitHub Release 正文。
+-->
+
+## v3.1.3 (2026-12-24)
+
+### 新特性与修复
+
+- **修复「显示文件位置」与「文件管理器」报错，重构 Termux 目录跳转体验**：
+  - 移除易被第三方文件管理器抢占报错的隐式 `ACTION_VIEW` 调用，并修复 `$HOME` 子目录无法直达的问题。
+  - 在「在应用中打开」新增原生**「终端」**入口，直接切回 Termux 并在目标目录打开新会话。
+  - **支持 15 款 Termux TUI 文件管理器**（仅已安装时显示「文件管理器」入口，可用 `DSH_TERMUX_FILEMANAGER` 指定或设 `none` 禁用）：
+    - 文件高亮定位（7 款）：`yazi`、`lf`、`ranger`、`vifm`、`nnn`、`joshuto`、`xplr`。
+    - 目录打开（8 款）：`mc`、`spf`、`broot`、`clifm`、`walk`、`fff`、`fm`、`cfm`。
+  - **TUI 正常退出（按 `q`）自动切回浏览器原标签页**，异常退出留在 Termux 方便排障（可用 `DSH_TERMUX_RETURN_BROWSER` 指定浏览器或设 `none` 关闭）。
+  - **未装 TUI 时「显示文件位置」仍可用**：`/sdcard` 显式调用系统 `DocumentsUI`，`$HOME` 等目录回退到 Termux 新会话。
+
+### 升级提示
+
+- 已有 `v3.x` 用户运行 `dsh update patches` 并重启 `dsh web` 即可生效。
+- 如需「文件管理器」入口与文件高亮定位，执行 `pkg install yazi`（或其他支持的 TUI）后重启 `dsh web`。
+- 权限前提不变：需开启 Termux 悬浮窗权限，并在 `~/.termux/termux.properties` 启用 `allow-external-apps = true`。
+
+## v3.1.2 (2026-12-23)
+
+### 修复
+
+- **修复 `dsh web` 与侧边栏终端显示 UTC 时区的问题**：
+  - 将 `glibc/bin` 改为追加到 `PATH` 末尾，让 `date`、`bash`、`curl` 等命令优先走 Termux 原生 bionic，正常对接 Android 时区与 `netd`。
+  - 未显式设置 `$TZ` 时，启动器自动读取 Android 系统时区（`persist.sys.timezone`）并导出，修复 Node `Date`/`Intl` 与定时任务按 UTC 偏移。
+
+### 升级提示
+
+- 已有 `v3.x` 用户运行 `dsh update patches` 并重启 `dsh web` 即可生效。
+
+## v3.1.1 (2026-12-23)
+
+### 修复
+
+- **修复 `v2.2.1` 升级 `v3` 后执行 `dsh update -y` 报无 `manifest.json` 错误**：
+  - `dsh update` 自动识别遗留 `v2` 补丁标记并安全刷新对应 `@deepseek-ai/*` 子包，失败时原样回滚。
+  - `dsh update patches` 遇到无清单遗留补丁时给出明确迁移指令提示。
+
+### 升级提示
+
+- 若在 `v3.1.0` 上遇到 `appears already patched without a matching manifest`，重新运行 `dsh update -y` 或 `dsh update -t alpha -y` 即可自动迁移。
+
+## v3.1.0 (2026-12-23)
+
+### 主要变更
+
+- **默认内置版本升级**：
+  - 内置 `@deepseek-ai/dsh@0.4.0-alpha.1` 与 Node.js LTS `24.24.0`（含安全修复）。
+- **接入 Android / Termux 桌面文件打开与目录定位**：
+  - 恢复交付卡片、文档预览与右键菜单中的外部打开入口，提供 `Android`、`Choose app`、`Share` 三项零依赖原生动作。
+  - 自动为常见代码/配置文件（`.yml`、`.json`、`.ts`、`.sh` 等）附带 `text/plain`，避免被系统误判为二进制或视频格式。
+- **窄屏体验优化**：
+  - 重构 `dsh update -h` 与 `install.sh -h` 排版以适配 Termux 手机窄屏。
+  - `0.4.x -> 0.4.x` 升级不再重复提示 v3 存储迁移告警。
+
+### 升级与使用注意
+
+- **外部打开文件权限前提**（脚本不自动改用户配置）：授予 Termux 悬浮窗权限，并在 `~/.termux/termux.properties` 开启 `allow-external-apps = true` 后执行 `termux-reload-settings`。
+- **从 `0.3.x` 升级到 `0.4.0-alpha.1`**：首次启动会将 `workspace.json` 与 `schedule.json` 升级至 v3（旧版 `0.3.x` 无法读取，回退前请先备份）；辅助任务默认优先使用 DeepSeek 账号，可在 `cordis.patch.yml` 中配置 `auxiliary-model` 调整。
+
+## v3.0.0 (2026-12-23)
+
+### 主要变更
+
+- **零依赖 Node.js 声明式补丁引擎（彻底移除运行时 `git` 依赖）**：
+  - 以 `patches/apply.mjs` + `patches/rules.mjs` 替代 `git apply`，自动备份原文件并校验语法与全局不变量，失败自动回滚。
+  - 兼容 `v2.2.1` 老用户单跳无缝升级至 `v3.0.0`。
+- **防降级保护与安全性加固**：
+  - `dsh update -y` 默认拒绝静默降级（需 `--force` 放行），跨 `0.4.0+ -> 0.3.x` 额外提示 v3 存储风险。
+  - 统一 Node.js 下载与 SHA-256 校验、安装器原子替换与 `scripts/staging.sh` 离线/Release 隔离安装入口。
+- **默认版本与 CI 提速**：
+  - 默认内置 `dsh@0.3.0-rc.4` 与 Node.js `24.23.0`；重构预发布与补丁矩阵流程。
+
+### 升级注意
+
+- **从 `v2.2.x` 升级**：直接运行 `dsh update patches` 或 `dsh update -y` 即可单跳无缝迁移。
+- **尝鲜 `dsh 0.4.0-alpha.1+`**：首次启动会升级本地存储至 v3（`0.3.x` 不可回读，请先备份），并按提示迁移旧版 `auxiliary-model` 配置字段。

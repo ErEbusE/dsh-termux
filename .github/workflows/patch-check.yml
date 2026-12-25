@@ -1,8 +1,10 @@
 name: patch-check
 
-# Full npm install + Node.js patch engine + real arm64 behavior probes against
-# upstream @deepseek-ai/dsh (including Landlock, dsoffice, SameSite=Lax, and
-# Android VIEW intent Fetch-Metadata checks via tests/probes.sh).
+# Upstream compatibility checks against published @deepseek-ai/dsh releases:
+#   - matrix: parallel npm latest/next/alpha tarball apply/verify/re-apply/reverse
+#   - patches: full npm install + Node.js patch engine + real arm64 behavior
+#     probes (Landlock, dsoffice, SameSite=Lax, Android VIEW intent Fetch-Metadata)
+# Runs on patch-related changes, manual dispatch, and a daily schedule.
 
 on:
   pull_request:
@@ -12,6 +14,7 @@ on:
       - 'DSH_VERSION'
       - 'NODE_VERSION'
       - 'VERSION'
+      - 'tests/patch-matrix.sh'
       - 'tests/probes.sh'
       - '.github/workflows/patch-check.yml'
   push:
@@ -21,8 +24,11 @@ on:
       - 'lib/patches.sh'
       - 'DSH_VERSION'
       - 'NODE_VERSION'
+      - 'tests/patch-matrix.sh'
       - 'tests/probes.sh'
       - '.github/workflows/patch-check.yml'
+  schedule:
+    - cron: '17 2 * * *'
   workflow_dispatch:
     inputs:
       dsh_version:
@@ -38,6 +44,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  matrix:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: NODE_VERSION
+          package-manager-cache: false
+
+      - name: Patch matrix (parallel npm latest/next/alpha apply + verify + reverse)
+        run: bash tests/run.sh matrix
+
   patches:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
@@ -90,3 +112,50 @@ jobs:
             echo "- resolved dsh: **$resolved**"
             echo "- patch engine + manifest verify + arm64 probes: ${{ job.status }}"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  sync-upstream-notes:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: true
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: NODE_VERSION
+          package-manager-cache: false
+
+      - name: Compile upstream dsh releases into bilingual changelog
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/upstream-notes
+          node packaging/sync-upstream-changelog.mjs --out-dir /tmp/upstream-notes
+
+      - name: Publish to orphan branch upstream-notes (only if changed)
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git ls-remote --exit-code --heads origin upstream-notes >/dev/null 2>&1; then
+            git fetch --depth=1 origin upstream-notes
+            git checkout -B upstream-notes FETCH_HEAD
+          else
+            git checkout --orphan upstream-notes
+            git rm -rf . >/dev/null 2>&1 || true
+          fi
+          cp /tmp/upstream-notes/UPSTREAM_CHANGELOG.md ./UPSTREAM_CHANGELOG.md
+          cp /tmp/upstream-notes/UPSTREAM_CHANGELOG.en.md ./UPSTREAM_CHANGELOG.en.md
+          git add UPSTREAM_CHANGELOG.md UPSTREAM_CHANGELOG.en.md
+          if git diff --cached --quiet; then
+            echo "upstream-notes already up to date"
+            exit 0
+          fi
+          latest="$(grep -m1 '^## ' UPSTREAM_CHANGELOG.md | sed 's/^## //')"
+          git commit -m "chore(notes): sync upstream dsh changelog (${latest:-latest})"
+          git push origin upstream-notes

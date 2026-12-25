@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # package-runtime.sh — stage, verify, and smoke-test a built dsh-termux runtime.
 #
-# Shared by release.yml, candidate-artifact.yml, and pre-release.yml so every
+# Shared by release.yml and pre-release.yml so every
 # publishing and pre-publish path runs the exact same packaging checks.
 #
 # Usage:
@@ -42,12 +42,21 @@ esac
 if [ "$phase" = stage ]; then
   cp packaging/install.sh "$RT/install.sh"
   mkdir -p "$RT/lib" "$RT/scripts"
-  cp lib/common.sh lib/patches.sh "$RT/lib/"
+  cp lib/common.sh lib/patches.sh lib/changelog.mjs "$RT/lib/"
   cp scripts/update.sh "$RT/scripts/"
   rm -rf "$RT/patches"
   cp -R patches "$RT/patches"
   cp VERSION "$RT/VERSION"
   cp NODE_VERSION "$RT/NODE_VERSION"
+  cp CHANGELOG.md "$RT/CHANGELOG.md"
+  cp CHANGELOG.en.md "$RT/CHANGELOG.en.md"
+  extra_members=()
+  for uf in UPSTREAM_CHANGELOG.md UPSTREAM_CHANGELOG.en.md; do
+    if [ -f "$uf" ]; then
+      cp "$uf" "$RT/$uf"
+      extra_members+=("$uf")
+    fi
+  done
 
   # Android SELinux denies link(2) at extract time: drop stray native build
   # intermediates, dereference hard links, and refuse to ship any link entry.
@@ -55,7 +64,7 @@ if [ "$phase" = stage ]; then
     \( -name obj.target -o -name obj -o -name .deps \) -prune \
     -exec rm -rf {} + 2>/dev/null || true
 
-  tar --hard-dereference -czf "$ARCHIVE" -C "$RT" node app lib scripts patches install.sh VERSION NODE_VERSION
+  tar --hard-dereference -czf "$ARCHIVE" -C "$RT" node app lib scripts patches install.sh VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md "${extra_members[@]}"
   LIST="$(tar -tvf "$ARCHIVE")"
   if grep -q ' link to ' <<< "$LIST"; then
     echo "!! runtime tarball contains hard-link entries (Android cannot extract them):" >&2
@@ -102,12 +111,15 @@ if [ "$phase" = verify ]; then
     install.sh
     lib/common.sh
     lib/patches.sh
+    lib/changelog.mjs
     scripts/update.sh
     patches/apply.mjs
     patches/rules.mjs
     patches/compat-v2.patch
     VERSION
     NODE_VERSION
+    CHANGELOG.md
+    CHANGELOG.en.md
   )
   # Ensure every file listed in the patch manifest is present in the tarball.
   while IFS= read -r rel; do
@@ -154,8 +166,11 @@ test -f "$T/prefix/dsh-termux/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
 test -f "$T/prefix/dsh-termux/install.sh"
 test -f "$T/prefix/dsh-termux/lib/common.sh"
 test -f "$T/prefix/dsh-termux/lib/patches.sh"
+test -f "$T/prefix/dsh-termux/lib/changelog.mjs"
 test -f "$T/prefix/dsh-termux/scripts/update.sh"
 test -f "$T/prefix/dsh-termux/NODE_VERSION"
+test -f "$T/prefix/dsh-termux/CHANGELOG.md"
+test -f "$T/prefix/dsh-termux/CHANGELOG.en.md"
 test -x "$T/prefix/dsh-termux/bin/dsh-open"
 grep -q '^exec ".*node/bin/node" --expose-internals ".*bin\.js" "\$@"' \
   "$T/prefix/dsh-termux/bin/dsh"

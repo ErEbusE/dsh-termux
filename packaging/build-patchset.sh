@@ -3,7 +3,8 @@
 # asset dsh-termux-patches.tar.gz is laid out.
 #
 # The asset is what `dsh update patches` downloads and what `dsh update patches --from`
-# consumes: lib/{common,patches}.sh + scripts/update.sh + patches/ + VERSION + NODE_VERSION.
+# consumes: lib/{common,patches}.sh + lib/changelog.mjs + scripts/update.sh + patches/
+# + VERSION + NODE_VERSION + CHANGELOG.md + CHANGELOG.en.md.
 # Keeping the member list in ONE place means the release and a locally built
 # test package can never drift apart.
 #
@@ -23,12 +24,15 @@
 # Members (fixed — the updater, release.yml and tests all depend on them):
 #   lib/common.sh
 #   lib/patches.sh
+#   lib/changelog.mjs
 #   scripts/update.sh
 #   patches/apply.mjs
 #   patches/rules.mjs
 #   patches/compat-v2.patch
 #   VERSION
 #   NODE_VERSION
+#   CHANGELOG.md
+#   CHANGELOG.en.md
 # help-end
 set -euo pipefail
 
@@ -62,7 +66,7 @@ while [ $# -gt 0 ]; do
 done
 
 ROOT="$(cd "$ROOT" && pwd)" || fail "source root not found"
-for f in lib/common.sh lib/patches.sh scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION; do
+for f in lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
   [ -f "$ROOT/$f" ] || fail "missing $f under $ROOT"
 done
 
@@ -76,15 +80,16 @@ while IFS= read -r entry; do
   [ -f "$ROOT/patches/$patch" ] || fail "compat registry names a missing patch file: $patch"
 done <<< "$entries"
 if command -v node >/dev/null 2>&1; then
+  node --check "$ROOT/lib/changelog.mjs" || fail "syntax error in lib/changelog.mjs"
   node --check "$ROOT/patches/apply.mjs" || fail "syntax error in patches/apply.mjs"
   node --check "$ROOT/patches/rules.mjs" || fail "syntax error in patches/rules.mjs"
   node "$ROOT/patches/apply.mjs" check-rules >/dev/null || fail "patches/rules.mjs failed check-rules"
 fi
 
 if [ "$LIST_ONLY" = 1 ]; then
-  printf '%s\n' lib/common.sh lib/patches.sh scripts/update.sh \
+  printf '%s\n' lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh \
     patches/apply.mjs patches/rules.mjs patches/compat-v2.patch \
-    VERSION NODE_VERSION
+    VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
   exit 0
 fi
 
@@ -95,11 +100,11 @@ mkdir -p "$tmp_root"
 stage="$(mktemp -d "$tmp_root/XXXXXXXX")" || fail "mktemp failed"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/lib" "$stage/scripts" "$stage/patches"
-cp "$ROOT/lib/common.sh" "$ROOT/lib/patches.sh" "$stage/lib/"
+cp "$ROOT/lib/common.sh" "$ROOT/lib/patches.sh" "$ROOT/lib/changelog.mjs" "$stage/lib/"
 cp "$ROOT/scripts/update.sh" "$stage/scripts/"
 cp "$ROOT/patches/apply.mjs" "$ROOT/patches/rules.mjs" "$ROOT/patches/compat-v2.patch" "$stage/patches/"
-cp "$ROOT/VERSION" "$ROOT/NODE_VERSION" "$stage/"
-tar -czf "$OUT" -C "$stage" lib scripts patches VERSION NODE_VERSION
+cp "$ROOT/VERSION" "$ROOT/NODE_VERSION" "$ROOT/CHANGELOG.md" "$ROOT/CHANGELOG.en.md" "$stage/"
+tar -czf "$OUT" -C "$stage" lib scripts patches VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
 
 echo "==> packed $OUT ($(tar -tzf "$OUT" | grep -c '') members)"
 tar -tzf "$OUT" | sed 's/^/    /'

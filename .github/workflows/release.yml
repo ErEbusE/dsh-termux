@@ -23,12 +23,17 @@ on:
         type: boolean
         default: false
       notes:
-        description: 'Release notes override (blank = RELEASE_NOTES.md for stable, auto for prerelease)'
+        description: 'Release notes override (blank = CHANGELOG.md section for stable, auto for prerelease)'
         required: false
         default: ''
+      dry_run:
+        description: 'Build, probe, stage, verify, and upload workflow artifact without publishing a Release or touching tags'
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ github.ref }}-${{ inputs.dry_run == true && 'dryrun' || 'pub' }}
   cancel-in-progress: false
 
 permissions:
@@ -40,6 +45,7 @@ jobs:
     timeout-minutes: 60
     outputs:
       skip: ${{ steps.meta.outputs.skip }}
+      dry_run: ${{ steps.meta.outputs.dry_run }}
       tag: ${{ steps.meta.outputs.tag }}
       full_sha: ${{ steps.meta.outputs.full_sha }}
       dsh_resolved: ${{ steps.pkg.outputs.dsh_resolved }}
@@ -53,6 +59,7 @@ jobs:
       INPUT_NODE_VERSION: ${{ github.event.inputs.node_version }}
       INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
       INPUT_NOTES: ${{ github.event.inputs.notes }}
+      INPUT_DRY_RUN: ${{ github.event.inputs.dry_run }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -70,6 +77,8 @@ jobs:
           NODE_VER="${INPUT_NODE_VERSION:-$(tr -d '[:space:]' < NODE_VERSION)}"
           IS_PRE="false"
           [ "${INPUT_PRERELEASE:-false}" = "true" ] && IS_PRE="true"
+          DRY_RUN="false"
+          [ "${INPUT_DRY_RUN:-false}" = "true" ] && DRY_RUN="true"
           FULL_SHA="$(git rev-parse HEAD)"
           SHA="$(git rev-parse --short HEAD)"
 
@@ -82,7 +91,7 @@ jobs:
               SKIP="true"
             fi
           fi
-          if [ "$SKIP" != "true" ]; then
+          if [ "$SKIP" != "true" ] && [ "$DRY_RUN" != "true" ]; then
             bash packaging/require-free-tag.sh "$TAG"
           fi
 
@@ -92,11 +101,21 @@ jobs:
             echo "dsh_spec=$DSH_SPEC"
             echo "node_version=$NODE_VER"
             echo "is_prerelease=$IS_PRE"
+            echo "dry_run=$DRY_RUN"
             echo "sha=$SHA"
             echo "full_sha=$FULL_SHA"
             echo "skip=$SKIP"
           } >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG  dsh_spec=$DSH_SPEC  node=$NODE_VER  prerelease=$IS_PRE  sha=$SHA  skip=$SKIP"
+          echo "tag=$TAG  dsh_spec=$DSH_SPEC  node=$NODE_VER  prerelease=$IS_PRE  dry_run=$DRY_RUN  sha=$SHA  skip=$SKIP"
+
+      - name: Fetch offline upstream changelog baseline (best-effort)
+        if: ${{ steps.meta.outputs.skip != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if git fetch --depth=1 origin upstream-notes 2>/dev/null; then
+            git checkout FETCH_HEAD -- UPSTREAM_CHANGELOG.md UPSTREAM_CHANGELOG.en.md 2>/dev/null || true
+          fi
 
       - name: Build, probe, stage, verify, and smoke
         id: pkg
@@ -109,19 +128,30 @@ jobs:
           run_probes: 'true'
 
       - name: Assemble release body
-        if: ${{ steps.meta.outputs.skip != 'true' }}
+        if: ${{ steps.meta.outputs.skip != 'true' && steps.meta.outputs.dry_run != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY' > release-body.md
-          import os, re, textwrap
+          import os, subprocess, textwrap
           from pathlib import Path
 
           is_pre = os.environ.get("IS_PRE") == "true"
+          pv = os.environ.get("PROJECT_VER", "").strip()
           notes = os.environ.get("INPUT_NOTES", "").strip()
-          if not notes and not is_pre and Path("RELEASE_NOTES.md").is_file():
-              raw = Path("RELEASE_NOTES.md").read_text(encoding="utf-8")
-              notes = re.sub(r"<!--.*?-->", "", raw, flags=re.S).strip()
+          notes_en = ""
+          if not notes and not is_pre and Path("CHANGELOG.md").is_file() and Path("lib/changelog.mjs").is_file():
+              node_bin = Path(os.environ.get("GITHUB_WORKSPACE", ".")) / "dsh-termux" / "node" / "bin" / "node"
+              node_cmd = str(node_bin) if node_bin.is_file() else "node"
+              args = [node_cmd, "lib/changelog.mjs", "release-body", "CHANGELOG.md"]
+              if pv:
+                  args.append(pv)
+              notes = subprocess.check_output(args, text=True).strip()
+              if Path("CHANGELOG.en.md").is_file():
+                  args_en = [node_cmd, "lib/changelog.mjs", "release-body", "CHANGELOG.en.md"]
+                  if pv:
+                      args_en.append(pv)
+                  notes_en = subprocess.check_output(args_en, text=True).strip()
 
           repo = os.environ["GITHUB_REPOSITORY"]
           tag = os.environ["TAG"]
@@ -136,6 +166,8 @@ jobs:
               )
           if notes:
               parts.append(notes)
+          if notes_en:
+              parts.append(f"<details>\n<summary>English Release Notes</summary>\n\n{notes_en}\n\n</details>")
 
           if is_pre:
               install_block = textwrap.dedent(f"""\
@@ -184,13 +216,14 @@ jobs:
           cat release-body.md
         env:
           TAG: ${{ steps.meta.outputs.tag }}
+          PROJECT_VER: ${{ steps.meta.outputs.project_version }}
           DSH_VER: ${{ steps.pkg.outputs.dsh_resolved }}
           NODE_VER: ${{ steps.meta.outputs.node_version }}
           SHA: ${{ steps.meta.outputs.sha }}
           IS_PRE: ${{ steps.meta.outputs.is_prerelease }}
 
       - name: Upload release payload
-        if: ${{ steps.meta.outputs.skip != 'true' }}
+        if: ${{ steps.meta.outputs.skip != 'true' && steps.meta.outputs.dry_run != 'true' }}
         uses: actions/upload-artifact@v7
         with:
           name: release-payload-${{ github.run_id }}
@@ -203,9 +236,39 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+      - name: Upload dry-run artifact
+        if: ${{ steps.meta.outputs.skip != 'true' && steps.meta.outputs.dry_run == 'true' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: dsh-termux-dryrun-${{ steps.meta.outputs.sha }}-${{ github.run_id }}
+          path: |
+            dsh-termux-runtime.tar.gz
+            dsh-termux-patches.tar.gz
+            SHA256SUMS
+            install.sh
+            VERSION
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Summarize dry-run
+        if: ${{ steps.meta.outputs.skip != 'true' && steps.meta.outputs.dry_run == 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### release dry-run (${{ steps.meta.outputs.tag }})"
+            echo "- \`@deepseek-ai/dsh\`: **${{ steps.pkg.outputs.dsh_resolved }}**"
+            echo "- Node.js: \`${{ steps.meta.outputs.node_version }}\`"
+            echo "- artifact: \`dsh-termux-dryrun-${{ steps.meta.outputs.sha }}-${{ github.run_id }}\`"
+            echo
+            echo '```text'
+            sha256sum dsh-termux-runtime.tar.gz dsh-termux-patches.tar.gz SHA256SUMS install.sh VERSION
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
   publish:
     needs: build
-    if: ${{ needs.build.outputs.skip != 'true' }}
+    if: ${{ needs.build.outputs.skip != 'true' && needs.build.outputs.dry_run != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
