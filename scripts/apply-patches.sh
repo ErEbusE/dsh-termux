@@ -1,9 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/bash
 # apply-patches.sh — apply the Android patches to the installed npm libs.
 #
-# The patch set lives in lib/patches.sh (DSH_PATCH_SET). They apply to the
-# COMPILED lib files inside node_modules (npm packages ship built JS). Adding
-# or dropping a patch happens in DSH_PATCH_SET — no edit needed here.
+# Rules live in patches/rules.mjs and are executed by the zero-dependency
+# Node.js patch engine (patches/apply.mjs) via lib/patches.sh. They apply to
+# the COMPILED lib files inside node_modules (npm packages ship built JS).
 set -euo pipefail
 
 BASE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,8 +33,8 @@ trap 'rm -rf "$LOG_DIR"' EXIT
 
 if ask_yes_no "Apply Android patches via the Node.js patch engine?"; then
   ui_step "Apply" "Applying Android patches"
-  # dsh_apply_patch_set is idempotent and fails loudly on version drift or when
-  # git apply skips a patch instead of applying it (see lib/patches.sh).
+  # dsh_apply_patch_set is idempotent and fails loudly on version drift or
+  # syntax/invariant failures (see lib/patches.sh and patches/apply.mjs).
   apply_log="$LOG_DIR/apply.log"
   if ! dsh_apply_patch_set "$APP_DIR" "$PATCHES" >"$apply_log" 2>&1; then
     ui_err "Patches" "Patching failed. dsh would misbehave on Android without these fixes."

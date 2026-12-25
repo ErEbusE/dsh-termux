@@ -110,9 +110,14 @@ DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/apply-patches.sh" || exit $?
 # their tarball; this brings Option B installs to the same shape.
 ui_step "Bundle" "Bundling updater + libs + patches into $(dsh_display_path "$DSH_RUNTIME_DIR")"
 dsh_install_machinery "$BASE_DIR" "$DSH_RUNTIME_DIR"
-patch_count="$(set -- "$DSH_RUNTIME_DIR"/patches/*.patch; if [ -e "$1" ]; then echo "$#"; else echo 0; fi)"
+patch_summary="Node.js patch engine"
+if [ -x "$DSH_RUNTIME_DIR/node/bin/node" ] && [ -f "$DSH_RUNTIME_DIR/patches/apply.mjs" ]; then
+  rule_count="$(run_glibc_node "$DSH_RUNTIME_DIR/node/bin/node" "$DSH_RUNTIME_DIR/patches/apply.mjs" check-rules 2>/dev/null \
+    | sed -n 's/^OK: \([0-9][0-9]*\) rule(s).*/\1/p' | head -n 1 || true)"
+  [ -n "$rule_count" ] && patch_summary="${rule_count} patch rules"
+fi
 project_ver="$(tr -d '[:space:]' < "$DSH_RUNTIME_DIR/VERSION" 2>/dev/null || echo unknown)"
-ui_ok "Bundled" "updater + libs + ${patch_count} patches (project ${project_ver})"
+ui_ok "Bundled" "updater + libs + ${patch_summary} (project ${project_ver})"
 
 DSH_SUBSTAGE=1 bash "$BASE_DIR/scripts/wire-launcher.sh" || exit $?
 

@@ -541,8 +541,8 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       return call.args[idx + 1];
     };
 
-    // 1. Default yazi reveal wraps in sh -c return-to-browser script and escapes comma in filename
-    await nc.revealNativePath(`${termuxHome}/proj/a,b.md`, signal, tuiInternals);
+    // 1. Default yazi reveal wraps in sh -c return-to-browser script and escapes backslash + comma in filename
+    await nc.revealNativePath(`${termuxHome}/proj/a\\,b.md`, signal, tuiInternals);
     {
       const call = calls.pop();
       assert.equal(call.command, "am");
@@ -555,7 +555,7 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       assert.match(parts[1], /--activity-reorder-to-front --activity-single-top/);
       assert.ok(!parts[1].includes(","), "return wrapper script must not contain commas");
       execFileSync("sh", ["-n", "-c", parts[1]], { stdio: "pipe" });
-      assert.deepEqual(parts.slice(2), ["_", "0", "-", mockYazi, `${termuxHome}/proj/a\\,b.md`]);
+      assert.deepEqual(parts.slice(2), ["_", "0", "-", mockYazi, `${termuxHome}/proj/a\\\\\\,b.md`]);
     }
 
     // 2. xplr + explicit DSH_TERMUX_RETURN_BROWSER package
@@ -650,13 +650,136 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       assert.match(oiaSrc, /dsh-termux-open-in-app-filemanager/, "missing host-open-in-app filemanager marker");
       assert.match(oiaSrc, /--dsh-termux-filemanager/, "missing host-open-in-app filemanager gating marker");
       assert.match(oiaSrc, /--dsh-termux-terminal/, "missing host-open-in-app terminal marker");
-      assert.match(oiaSrc, /DSH_TERMUX_FILEMANAGER/, "missing host-open-in-app DSH_TERMUX_FILEMANAGER override");
-      assert.match(oiaSrc, /DSH_TERMUX_RETURN_BROWSER/, "missing host-open-in-app DSH_TERMUX_RETURN_BROWSER override");
-      assert.match(oiaSrc, /android\.intent\.category\.APP_BROWSER/, "missing host-open-in-app APP_BROWSER return");
-      assert.match(oiaSrc, /joshuto/, "missing host-open-in-app joshuto support");
-      assert.match(oiaSrc, /clifm/, "missing host-open-in-app clifm support");
-      assert.match(oiaSrc, /com\.termux\.RUN_COMMAND/, "missing host-open-in-app RUN_COMMAND handoff");
+      assert.match(oiaSrc, /__dshTermuxDesktop/, "missing host-open-in-app shared helper import");
       execFileSync(process.execPath, ["--check", oiaFile], { stdio: "pipe" });
+
+      // Runtime probe for dsh-host-open-in-app routes using mock ctx + mock `am` binary on PATH.
+      const { apply: applyOpenInApp } = await import(pkgUrl("@deepseek-ai/dsh-host-open-in-app/lib/index.js"));
+      const { Readable } = await import("node:stream");
+      const amBinDir = path.join(tmpDir, "mock-oia-am");
+      const amTuiBinDir = path.join(tmpDir, "mock-oia-tui");
+      const amLog = path.join(tmpDir, "mock-oia-am.jsonl");
+      fs.mkdirSync(amBinDir, { recursive: true });
+      fs.mkdirSync(amTuiBinDir, { recursive: true });
+      const mockAmPath = path.join(amBinDir, "am");
+      const mockOiaYazi = path.join(amTuiBinDir, "yazi");
+      fs.writeFileSync(
+        mockAmPath,
+        `#!${process.execPath}\nconst fs = require("node:fs");\nfs.appendFileSync(${JSON.stringify(amLog)}, JSON.stringify(process.argv.slice(2)) + "\\n");\n`,
+        { mode: 0o755 },
+      );
+      fs.writeFileSync(mockOiaYazi, "#!/bin/sh\n", { mode: 0o755 });
+
+      const createOiaHarness = (searchDirs) => {
+        const routes = new Map();
+        const ctx = {
+          effect: (fn) => fn(),
+          get: () => undefined,
+          launchEnvironment: undefined,
+          subprocess: {
+            resolveExecutable: async (name) => {
+              for (const dir of searchDirs) {
+                const cand = path.join(dir, name);
+                try {
+                  const st = fs.statSync(cand);
+                  if (st.isFile() && (st.mode & 0o111) !== 0) return cand;
+                } catch {}
+              }
+              return null;
+            },
+          },
+          webServer: {
+            register: (spec) => {
+              routes.set(spec.path, spec.handler);
+              return () => routes.delete(spec.path);
+            },
+          },
+        };
+        applyOpenInApp(ctx, { probeTimeoutMs: 1000, iconTimeoutMs: 1000, launchWatchMs: 500 });
+        const callRoute = async (routePath, method, body) => {
+          const handler = routes.get(routePath);
+          assert.ok(handler, `missing route handler for ${routePath}`);
+          const payload = body === undefined ? "" : JSON.stringify(body);
+          const req = Readable.from(payload ? [Buffer.from(payload)] : []);
+          req.method = method;
+          req.url = routePath;
+          req.headers = body === undefined ? {} : { "content-type": "application/json" };
+          let status = 200;
+          let chunks = "";
+          const res = {
+            set statusCode(code) { status = code; },
+            get statusCode() { return status; },
+            setHeader() {},
+            end(data = "") { chunks += String(data); },
+          };
+          await handler(req, res, { principal: { kind: "owner" } });
+          return { status, body: chunks ? JSON.parse(chunks) : null };
+        };
+        const appsPath = [...routes.keys()].find((p) => p.endsWith("/apps"));
+        const openPath = [...routes.keys()].find((p) => p.endsWith("/open"));
+        assert.ok(appsPath && openPath, `expected /apps and /open routes, got ${[...routes.keys()].join(", ")}`);
+        return {
+          getApps: () => callRoute(appsPath, "GET"),
+          postOpen: (body) => callRoute(openPath, "POST", body),
+        };
+      };
+
+      const savedPath = process.env.PATH;
+      const savedTermuxVer = process.env.TERMUX_VERSION;
+      const savedFmOverride = process.env.DSH_TERMUX_FILEMANAGER;
+      const savedReturnBrowser = process.env.DSH_TERMUX_RETURN_BROWSER;
+      try {
+        process.env.TERMUX_VERSION = "0.119.0";
+        delete process.env.DSH_TERMUX_FILEMANAGER;
+        delete process.env.DSH_TERMUX_RETURN_BROWSER;
+
+        // (a) Only `am` on PATH -> only terminal offered; POST open launches shell directly
+        process.env.PATH = amBinDir;
+        const hTermOnly = createOiaHarness([amBinDir]);
+        const appsTerm = await hTermOnly.getApps();
+        assert.equal(appsTerm.status, 200);
+        assert.deepEqual(appsTerm.body.apps, ["terminal"]);
+        fs.rmSync(amLog, { force: true });
+        const openTerm = await hTermOnly.postOpen({ app: "terminal", path: realDir });
+        assert.equal(openTerm.status, 200);
+        const termCalls = fs.readFileSync(amLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+        assert.equal(termCalls.length, 1);
+        assert.equal(termCalls[0][0], "startservice");
+        assert.ok(termCalls[0].includes("com.termux/com.termux.app.RunCommandService"));
+        assert.ok(!termCalls[0].includes("com.termux.RUN_COMMAND_ARGUMENTS"), "terminal open must not wrap in return-to-browser script");
+        assert.ok(termCalls[0].includes(realDir));
+
+        // (b) `am` + `yazi` on PATH -> both filemanager and terminal offered; POST open filemanager wraps in APP_BROWSER script
+        process.env.PATH = `${amTuiBinDir}:${amBinDir}`;
+        const hBoth = createOiaHarness([amTuiBinDir, amBinDir]);
+        const appsBoth = await hBoth.getApps();
+        assert.equal(appsBoth.status, 200);
+        assert.ok(appsBoth.body.apps.includes("filemanager"), `expected filemanager in ${JSON.stringify(appsBoth.body.apps)}`);
+        assert.ok(appsBoth.body.apps.includes("terminal"), `expected terminal in ${JSON.stringify(appsBoth.body.apps)}`);
+        fs.rmSync(amLog, { force: true });
+        const openFm = await hBoth.postOpen({ app: "filemanager", path: realDir });
+        assert.equal(openFm.status, 200);
+        const fmCalls = fs.readFileSync(amLog, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+        assert.equal(fmCalls.length, 1);
+        assert.equal(fmCalls[0][0], "startservice");
+        const esaIdx = fmCalls[0].indexOf("com.termux.RUN_COMMAND_ARGUMENTS");
+        assert.ok(esaIdx > 0, "filemanager open missing RUN_COMMAND_ARGUMENTS");
+        assert.match(fmCalls[0][esaIdx + 1], /android\.intent\.category\.APP_BROWSER/);
+        assert.ok(fmCalls[0][esaIdx + 1].includes(mockOiaYazi));
+
+        // (c) DSH_TERMUX_FILEMANAGER=none -> hides filemanager while keeping terminal
+        process.env.DSH_TERMUX_FILEMANAGER = "none";
+        const hDisabled = createOiaHarness([amTuiBinDir, amBinDir]);
+        const appsDisabled = await hDisabled.getApps();
+        assert.equal(appsDisabled.status, 200);
+        assert.deepEqual(appsDisabled.body.apps, ["terminal"]);
+      } finally {
+        if (savedPath === undefined) delete process.env.PATH; else process.env.PATH = savedPath;
+        if (savedTermuxVer === undefined) delete process.env.TERMUX_VERSION; else process.env.TERMUX_VERSION = savedTermuxVer;
+        if (savedFmOverride === undefined) delete process.env.DSH_TERMUX_FILEMANAGER; else process.env.DSH_TERMUX_FILEMANAGER = savedFmOverride;
+        if (savedReturnBrowser === undefined) delete process.env.DSH_TERMUX_RETURN_BROWSER; else process.env.DSH_TERMUX_RETURN_BROWSER = savedReturnBrowser;
+      }
+      console.log("OK [probe]: dsh-host-open-in-app Termux runtime probe (terminal-only, yazi+APP_BROWSER, override=none)");
     }
     console.log("OK [probe]: dsh-native-command Termux desktop integration (canOpen, apps, termux-open, TUI file managers + browser return, DocumentsUI/RunCommandService)");
   }

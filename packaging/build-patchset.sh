@@ -24,7 +24,9 @@
 #   lib/common.sh
 #   lib/patches.sh
 #   scripts/update.sh
-#   patches/*.patch
+#   patches/apply.mjs
+#   patches/rules.mjs
+#   patches/compat-v2.patch
 #   VERSION
 #   NODE_VERSION
 # help-end
