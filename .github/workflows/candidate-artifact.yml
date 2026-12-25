@@ -59,20 +59,31 @@ jobs:
 
       - name: Write candidate evidence
         shell: bash
+        env:
+          COMMIT: ${{ steps.resolve.outputs.commit }}
+          SHORT_SHA: ${{ steps.resolve.outputs.short }}
+          REF: ${{ steps.resolve.outputs.ref }}
+          EVENT: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          REQUESTED_SPEC: ${{ steps.resolve.outputs.dsh_spec }}
+          BUNDLED_DSH: ${{ steps.pkg.outputs.dsh_resolved }}
+          NODE_VERSION: ${{ steps.resolve.outputs.node_version }}
+          PROJECT_VERSION: ${{ steps.resolve.outputs.project_version }}
         run: |
           set -euo pipefail
           mkdir -p candidate-evidence
           {
-            echo "commit=${{ steps.resolve.outputs.commit }}"
-            echo "short_sha=${{ steps.resolve.outputs.short }}"
-            echo "ref=${{ steps.resolve.outputs.ref }}"
-            echo "event=${{ github.event_name }}"
-            echo "run_id=${{ github.run_id }}"
-            echo "run_attempt=${{ github.run_attempt }}"
-            echo "requested_spec=${{ steps.resolve.outputs.dsh_spec }}"
-            echo "bundled_dsh=${{ steps.pkg.outputs.dsh_resolved }}"
-            echo "node_version=${{ steps.resolve.outputs.node_version }}"
-            echo "project_version=${{ steps.resolve.outputs.project_version }}"
+            echo "commit=${COMMIT}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "ref=${REF}"
+            echo "event=${EVENT}"
+            echo "run_id=${RUN_ID}"
+            echo "run_attempt=${RUN_ATTEMPT}"
+            echo "requested_spec=${REQUESTED_SPEC}"
+            echo "bundled_dsh=${BUNDLED_DSH}"
+            echo "node_version=${NODE_VERSION}"
+            echo "project_version=${PROJECT_VERSION}"
           } > candidate-evidence/provenance.txt
           sha256sum dsh-termux-runtime.tar.gz install.sh VERSION \
             > candidate-evidence/checksums.txt

@@ -49,11 +49,17 @@ jobs:
   build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
-    permissions:
-      contents: write
+    outputs:
+      build: ${{ steps.gate.outputs.build }}
+      publish: ${{ steps.mode.outputs.publish }}
+      replace: ${{ steps.gate.outputs.replace }}
+      tag: ${{ steps.id.outputs.tag }}
+      ver: ${{ steps.id.outputs.ver }}
+      node_ver: ${{ steps.id.outputs.node_ver }}
+      up_ref: ${{ steps.target.outputs.ref }}
+      sha: ${{ steps.id.outputs.sha }}
     env:
       UPSTREAM: deepseek-ai/deepseek-harness
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       INPUT_REF: ${{ github.event.inputs.ref }}
       INPUT_NOTES: ${{ github.event.inputs.notes }}
       INPUT_TAG: ${{ github.event.inputs.tag }}
@@ -64,6 +70,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
 
       - name: Resolve mode
         id: mode
@@ -90,6 +97,8 @@ jobs:
       - name: Resolve upstream ref
         id: target
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
           if [ -n "${INPUT_REF:-}" ]; then
@@ -121,6 +130,7 @@ jobs:
           ref: ${{ steps.target.outputs.ref }}
           path: upstream
           fetch-depth: 1
+          persist-credentials: false
 
       - name: Compute pre-release identity
         id: id
@@ -159,6 +169,7 @@ jobs:
         id: gate
         shell: bash
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ steps.id.outputs.tag }}
           PUBLISH: ${{ steps.mode.outputs.publish }}
           FORCE: ${{ steps.mode.outputs.force }}
@@ -335,32 +346,17 @@ jobs:
           DSH_VER: ${{ steps.id.outputs.ver }}
           NODE_VER: ${{ steps.id.outputs.node_ver }}
 
-      - name: Move existing pre-release tag (force)
-        if: steps.gate.outputs.replace == '1' && steps.mode.outputs.publish == '1'
-        env:
-          TAG: ${{ steps.id.outputs.tag }}
-          TARGET_SHA: ${{ github.sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
-            -X PATCH -f sha="$TARGET_SHA" -F force=true >/dev/null
-          echo "Moved tag ${TAG} -> ${TARGET_SHA}"
-
-      - name: Publish pre-release
+      - name: Upload pre-release payload
         if: steps.gate.outputs.build == '1' && steps.mode.outputs.publish == '1'
-        uses: softprops/action-gh-release@v3
+        uses: actions/upload-artifact@v7
         with:
-          tag_name: ${{ steps.id.outputs.tag }}
-          target_commitish: ${{ github.sha }}
-          fail_on_unmatched_files: true
-          name: ${{ steps.id.outputs.tag }} (dsh ${{ steps.id.outputs.ver }} source)
-          prerelease: true
-          make_latest: false
-          body_path: prerelease-body.md
-          files: |
+          name: prerelease-payload-${{ github.run_id }}
+          path: |
             ${{ env.ARCHIVE }}
             install.sh
+            prerelease-body.md
+          if-no-files-found: error
+          retention-days: 1
 
       - name: Summarize
         if: always()
@@ -383,4 +379,59 @@ jobs:
             if [ "${{ steps.gate.outputs.build }}" = "1" ] && [ "${{ steps.mode.outputs.publish }}" = "0" ]; then
               echo "- artifact: \`dsh-termux-prerelease-${{ steps.id.outputs.sha }}-${{ github.run_id }}\`"
             fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  publish:
+    needs: build
+    if: ${{ needs.build.outputs.build == '1' && needs.build.outputs.publish == '1' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download pre-release payload
+        uses: actions/download-artifact@v8
+        with:
+          name: prerelease-payload-${{ github.run_id }}
+          path: dist
+
+      - name: Move existing pre-release tag (force)
+        if: needs.build.outputs.replace == '1'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.build.outputs.tag }}
+          TARGET_SHA: ${{ github.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/${GITHUB_REPOSITORY}/git/refs/tags/${TAG}" \
+            -X PATCH -f sha="$TARGET_SHA" -F force=true >/dev/null
+          echo "Moved tag ${TAG} -> ${TARGET_SHA}"
+
+      - name: Publish pre-release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          target_commitish: ${{ github.sha }}
+          fail_on_unmatched_files: true
+          name: ${{ needs.build.outputs.tag }} (dsh ${{ needs.build.outputs.ver }} source)
+          prerelease: true
+          make_latest: false
+          body_path: dist/prerelease-body.md
+          files: |
+            dist/dsh-termux-runtime.tar.gz
+            dist/install.sh
+
+      - name: Summarize publish
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "### pre-release published (${{ needs.build.outputs.tag }})"
+            echo "- upstream: \`${{ needs.build.outputs.up_ref }}\` (\`${{ needs.build.outputs.sha }}\`, dsh \`${{ needs.build.outputs.ver }}\`)"
+            echo "- node: \`${{ needs.build.outputs.node_ver }}\`"
+            echo
+            echo '```text'
+            sha256sum dist/dsh-termux-runtime.tar.gz dist/install.sh
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

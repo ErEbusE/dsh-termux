@@ -38,8 +38,13 @@ jobs:
   build:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 60
-    permissions:
-      contents: write
+    outputs:
+      skip: ${{ steps.meta.outputs.skip }}
+      tag: ${{ steps.meta.outputs.tag }}
+      full_sha: ${{ steps.meta.outputs.full_sha }}
+      dsh_resolved: ${{ steps.pkg.outputs.dsh_resolved }}
+      node_version: ${{ steps.meta.outputs.node_version }}
+      is_prerelease: ${{ steps.meta.outputs.is_prerelease }}
     env:
       EVENT_NAME: ${{ github.event_name }}
       INPUT_DSH_VERSION: ${{ github.event.inputs.dsh_version }}
@@ -48,9 +53,10 @@ jobs:
       INPUT_NODE_VERSION: ${{ github.event.inputs.node_version }}
       INPUT_PRERELEASE: ${{ github.event.inputs.prerelease }}
       INPUT_NOTES: ${{ github.event.inputs.notes }}
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Resolve inputs & guard tag
         id: meta
@@ -183,27 +189,54 @@ jobs:
           SHA: ${{ steps.meta.outputs.sha }}
           IS_PRE: ${{ steps.meta.outputs.is_prerelease }}
 
-      - name: Create GitHub Release
+      - name: Upload release payload
         if: ${{ steps.meta.outputs.skip != 'true' }}
-        uses: softprops/action-gh-release@v3
+        uses: actions/upload-artifact@v7
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
-          target_commitish: ${{ steps.meta.outputs.full_sha }}
-          fail_on_unmatched_files: true
-          prerelease: ${{ steps.meta.outputs.is_prerelease == 'true' }}
-          make_latest: ${{ steps.meta.outputs.is_prerelease == 'true' && 'false' || 'true' }}
-          name: ${{ steps.meta.outputs.tag }} (dsh ${{ steps.pkg.outputs.dsh_resolved }})
-          body_path: release-body.md
-          generate_release_notes: ${{ steps.meta.outputs.is_prerelease != 'true' }}
-          files: |
+          name: release-payload-${{ github.run_id }}
+          path: |
             ${{ env.ARCHIVE }}
             ${{ env.PATCH_ARCHIVE }}
             install.sh
+            release-body.md
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: build
+    if: ${{ needs.build.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download release payload
+        uses: actions/download-artifact@v8
+        with:
+          name: release-payload-${{ github.run_id }}
+          path: dist
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ needs.build.outputs.tag }}
+          target_commitish: ${{ needs.build.outputs.full_sha }}
+          fail_on_unmatched_files: true
+          prerelease: ${{ needs.build.outputs.is_prerelease == 'true' }}
+          make_latest: ${{ needs.build.outputs.is_prerelease == 'true' && 'false' || 'true' }}
+          name: ${{ needs.build.outputs.tag }} (dsh ${{ needs.build.outputs.dsh_resolved }})
+          body_path: dist/release-body.md
+          generate_release_notes: ${{ needs.build.outputs.is_prerelease != 'true' }}
+          files: |
+            dist/dsh-termux-runtime.tar.gz
+            dist/dsh-termux-patches.tar.gz
+            dist/install.sh
 
       - name: Sync release branch (stable workflow_dispatch)
-        if: ${{ steps.meta.outputs.skip != 'true' && steps.meta.outputs.is_prerelease != 'true' && github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/release' }}
+        if: ${{ needs.build.outputs.is_prerelease != 'true' && github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/release' }}
         env:
-          FULL_SHA: ${{ steps.meta.outputs.full_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FULL_SHA: ${{ needs.build.outputs.full_sha }}
         run: |
           set -euo pipefail
           CURRENT_SHA="$(gh api "repos/${GITHUB_REPOSITORY}/git/refs/heads/release" --jq '.object.sha' 2>/dev/null || true)"
@@ -224,17 +257,16 @@ jobs:
           fi
 
       - name: Summarize
-        if: ${{ steps.meta.outputs.skip != 'true' }}
         shell: bash
         run: |
           set -euo pipefail
           {
-            echo "### release (${{ steps.meta.outputs.tag }})"
-            echo "- \`@deepseek-ai/dsh\`: **${{ steps.pkg.outputs.dsh_resolved }}**"
-            echo "- Node.js: \`${{ steps.meta.outputs.node_version }}\`"
-            echo "- prerelease: \`${{ steps.meta.outputs.is_prerelease }}\`"
+            echo "### release (${{ needs.build.outputs.tag }})"
+            echo "- \`@deepseek-ai/dsh\`: **${{ needs.build.outputs.dsh_resolved }}**"
+            echo "- Node.js: \`${{ needs.build.outputs.node_version }}\`"
+            echo "- prerelease: \`${{ needs.build.outputs.is_prerelease }}\`"
             echo
             echo '```text'
-            sha256sum "$ARCHIVE" "$PATCH_ARCHIVE" install.sh
+            sha256sum dist/dsh-termux-runtime.tar.gz dist/dsh-termux-patches.tar.gz dist/install.sh
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
