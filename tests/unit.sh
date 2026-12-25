@@ -1767,3 +1767,104 @@ rc=0
 inst_out="$(inst_dl_run 404 "" 1 "$TMP/s256-404-strict")" || rc=$?
 [ "$rc" -ne 0 ] || fail "install.sh accepted 404 SHA256SUMS with DSH_REQUIRE_CHECKSUM=1: $inst_out"
 echo "OK: release asset SHA256SUMS verification (common.sh + install.sh: valid, mismatch, missing, 404, strict 404, 500)"
+
+# --- 13. Patch engine rollback (diskBuf) and partial reverse exit code ------
+PE_DIR="$TMP/patch-engine-rollback"
+PE_A="$PE_DIR/node_modules/@deepseek-ai/pkg-a/lib/index.js"
+PE_B="$PE_DIR/node_modules/@deepseek-ai/pkg-b/lib/index.js"
+mkdir -p "$(dirname "$PE_A")" "$(dirname "$PE_B")"
+printf 'export const a = 1;\n' > "$PE_A"
+printf 'export const b = 2;\n' > "$PE_B"
+
+cat > "$TMP/pe-rules-ok.mjs" <<'PEROK'
+export const PATCH_RULES = [
+  {
+    id: "rule-a",
+    required: true,
+    targets: [{ rel: "pkg-a/lib/index.js", marker: "marker-a" }],
+    apply(src) { return src.replace("1;", "10; // marker-a"); },
+  },
+  {
+    id: "rule-b",
+    required: true,
+    targets: [{ rel: "pkg-b/lib/index.js", marker: "marker-b" }],
+    apply(src) { return src.replace("2;", "20; // marker-b"); },
+  },
+];
+export const GLOBAL_INVARIANTS = [];
+PEROK
+
+cat > "$TMP/pe-rules-syntax-fail.mjs" <<'PERSYN'
+export const PATCH_RULES = [
+  {
+    id: "rule-a",
+    required: true,
+    targets: [{ rel: "pkg-a/lib/index.js", marker: "marker-a" }],
+    apply(src) { return src.replace("1;", "10; // marker-a"); },
+  },
+  {
+    id: "rule-b",
+    required: true,
+    targets: [{ rel: "pkg-b/lib/index.js", marker: "marker-b" }],
+    apply() { return "export const b = ( ; // marker-b"; },
+  },
+];
+export const GLOBAL_INVARIANTS = [];
+PERSYN
+
+cat > "$TMP/pe-rules-inv-fail.mjs" <<'PERINV'
+export const PATCH_RULES = [
+  {
+    id: "rule-a",
+    required: true,
+    targets: [{ rel: "pkg-a/lib/index.js", marker: "marker-a" }],
+    apply(src) { return src.replace("1;", "11; // marker-a"); },
+  },
+  {
+    id: "rule-b",
+    required: true,
+    targets: [{ rel: "pkg-b/lib/index.js", marker: "marker-b" }],
+    apply(src) { return src.replace("2;", "99; // marker-b"); },
+  },
+];
+export const GLOBAL_INVARIANTS = [
+  {
+    id: "no-99",
+    files: ["pkg-b/lib/index.js"],
+    check: (src) => !src.includes("99;"),
+    message: "must not contain 99",
+  },
+];
+PERINV
+
+DSH_PATCH_RULES="$TMP/pe-rules-ok.mjs" node "$REPO/patches/apply.mjs" apply "$PE_DIR" >/dev/null
+pe_a_patched="$(cat "$PE_A")"
+pe_b_patched="$(cat "$PE_B")"
+
+# Syntax check failure on re-apply must restore prior diskBuf (patched state), keeping verify green
+rc=0
+DSH_PATCH_RULES="$TMP/pe-rules-syntax-fail.mjs" node "$REPO/patches/apply.mjs" apply "$PE_DIR" >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || fail "apply.mjs succeeded despite syntax error in rule-b"
+[ "$(cat "$PE_A")" = "$pe_a_patched" ] || fail "syntax failure rollback clobbered pkg-a instead of restoring diskBuf"
+[ "$(cat "$PE_B")" = "$pe_b_patched" ] || fail "syntax failure rollback clobbered pkg-b instead of restoring diskBuf"
+DSH_PATCH_RULES="$TMP/pe-rules-ok.mjs" node "$REPO/patches/apply.mjs" verify "$PE_DIR" >/dev/null \
+  || fail "manifest verify failed after syntax-error rollback"
+
+# Invariant failure on re-apply must restore prior diskBuf (patched state), keeping verify green
+rc=0
+DSH_PATCH_RULES="$TMP/pe-rules-inv-fail.mjs" node "$REPO/patches/apply.mjs" apply "$PE_DIR" >/dev/null 2>&1 || rc=$?
+[ "$rc" -ne 0 ] || fail "apply.mjs succeeded despite global invariant failure"
+[ "$(cat "$PE_A")" = "$pe_a_patched" ] || fail "invariant failure rollback clobbered pkg-a instead of restoring diskBuf"
+[ "$(cat "$PE_B")" = "$pe_b_patched" ] || fail "invariant failure rollback clobbered pkg-b instead of restoring diskBuf"
+DSH_PATCH_RULES="$TMP/pe-rules-ok.mjs" node "$REPO/patches/apply.mjs" verify "$PE_DIR" >/dev/null \
+  || fail "manifest verify failed after invariant rollback"
+
+# Partial reverse: tamper pkg-b, reverse must exit 1, restore pkg-a, skip pkg-b, keep state dir
+printf 'export const b = 999; // tampered\n' > "$PE_B"
+rc=0
+DSH_PATCH_RULES="$TMP/pe-rules-ok.mjs" node "$REPO/patches/apply.mjs" reverse "$PE_DIR" >/dev/null 2>&1 || rc=$?
+[ "$rc" = "1" ] || fail "partial reverse expected rc=1, got $rc"
+[ "$(cat "$PE_A")" = "export const a = 1;" ] || fail "partial reverse did not restore untouched pkg-a"
+grep -qF 'tampered' "$PE_B" || fail "partial reverse overwrote tampered pkg-b"
+[ -d "$PE_DIR/.dsh-termux-patches" ] || fail "partial reverse deleted .dsh-termux-patches state dir"
+echo "OK: patches/apply.mjs rollback restores diskBuf (syntax + invariant) and partial reverse exits 1"

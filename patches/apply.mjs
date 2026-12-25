@@ -218,7 +218,7 @@ function applyAll(workDir) {
     console.error(`    !! write or syntax check failed: ${err.message}`);
     for (const info of written) {
       try {
-        writeAtomic(info.abs, info.buf);
+        writeAtomic(info.abs, info.diskBuf);
       } catch {
         // Best-effort rollback of already-written files.
       }
@@ -245,7 +245,7 @@ function applyAll(workDir) {
   if (!markerOk || !checkInvariants(workDir, "post-apply")) {
     for (const info of written) {
       try {
-        writeAtomic(info.abs, info.buf);
+        writeAtomic(info.abs, info.diskBuf);
       } catch {
         // Best-effort rollback.
       }
@@ -294,7 +294,7 @@ function reverseAll(workDir) {
     fs.rmSync(sDir, { recursive: true, force: true });
   }
   console.log(`==> Reversed ${reversed} file(s); ${skipped} skipped`);
-  return 0;
+  return remaining === 0 ? 0 : 1;
 }
 
 function verifyAll(workDir) {
