@@ -1,7 +1,9 @@
 name: verify
 
-# Fast, always-on verification driven by tests/run.sh (same entry point used
-# locally — zero duplicated inline bash in YAML).
+# Fast, offline, deterministic verification driven by tests/run.sh (same entry
+# point used locally — zero duplicated inline bash in YAML).
+# Upstream npm patch-matrix checks run in patch-check.yml so PR gates are never
+# blocked by registry flakiness or upstream pre-releases.
 # Branch protection on main requires job "verify / static" (do NOT rename).
 
 on:
@@ -29,11 +31,8 @@ jobs:
       - name: Static checks (bash -n, ShellCheck, patch engine, YAML, contracts)
         run: bash tests/run.sh static --require-shellcheck
 
-      - name: Unit tests (wrapper, opener, semver, floor, patch engine, downgrade guard)
+      - name: Unit tests (common, patches, install, updater)
         run: bash tests/run.sh unit
-
-      - name: Patch matrix (parallel npm latest/next/alpha apply + verify + reverse)
-        run: bash tests/run.sh matrix
 
       - name: Docs links & anchors
         run: bash tests/run.sh docs

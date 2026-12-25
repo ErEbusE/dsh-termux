@@ -2,10 +2,8 @@
 # require-free-tag.sh <tag> — refuse an invalid or already-existing release tag.
 #
 # The single home of the release tag's syntax rule and its collision guard.
-# release.yml calls it twice: before the ~16-minute build on the *predicted*
-# tag (dist-tag and exact-version specs resolve before the build), and after
-# the build on the authoritative tag. One script means the message and the
-# exit semantics cannot drift between the two.
+# release.yml calls it before building the runtime to fail fast on malformed
+# or already-used tags.
 #
 # Exit 0: the tag is valid and free. Non-zero: it is malformed or taken.
 set -euo pipefail

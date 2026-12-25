@@ -66,29 +66,19 @@ dsh web --port 3080
 
 ```sh
 dsh update                   # 交互选择 npm 版本（自动同步补丁集）
-dsh update -y                # 直接更新到 npm latest
-dsh update -t alpha -y       # 切换到 npm alpha 通道
-dsh update -v 0.4.0-alpha.1 -y  # 安装指定版本（仅支持 >= 0.2.2-rc.5）
-dsh update node              # 更新内置 Node.js 二进制（默认同步项目推荐版本）
+dsh update -y                # 更新到 npm latest（切通道加 -t alpha / 指定版本加 -v VER）
+dsh update node              # 更新内置 Node.js（支持 DSH_NODE_MIRROR 或 --from 离线包）
 dsh update patches           # 仅刷新并重打补丁集（不下载 npm 包）
-dsh update check             # 查看版本与 Node.js 合规状态（只读）
+dsh update check             # 只读查看版本与 Node.js 合规状态
+dsh update notes             # 查看更新日志（支持 notes dsh / --since / --all / --lang）
 ```
 
-| 命令 / 参数 | 说明 |
-|---|---|
-| `dsh update` | 检查并刷新补丁集，再从 npm 更新 `@deepseek-ai/dsh` |
-| `dsh update node` | 下载并校验官方 glibc Node.js 后原子替换 `node/`（可用 `DSH_NODE_MIRROR` 指定镜像） |
-| `dsh update patches` | 从最新 Release 刷新 `lib/`、`scripts/update.sh` 与 `patches/` 并重打补丁 |
-| `dsh update check` | 只读查看 `dsh-termux` / `dsh` 的本地与远程版本，以及本地 `Node.js` 合规状态 |
-| `-t, --tag TAG` | 安装指定 npm dist-tag（如 `latest`、`next`、`alpha`） |
-| `-v, --version VER` | 指定精确的 `dsh` 或 `Node.js` 版本 |
-| `-y, --yes` | 自动确认提示 |
-| `--from PATH` | 配合 `node` 或 `patches` 使用本地目录或归档包（可离线） |
-| `--force` | 配合 `node`/`patches` 强制重装/重打；配合 `dsh` 允许降级 |
+> 完整参数与示例请运行 `dsh update -h` 或子命令帮助（如 `dsh update notes -h`）。`dsh update` 不会自动重启正在运行的 `dsh web`，更新后手动重启即可。
 
-> `dsh update` 不会自动重启正在运行的 `dsh web`，更新后手动重启即可；若本地 Node.js 低于最低要求，`dsh update` 会提示先升级 Node.js 再继续更新（也可随时执行 `dsh update node`）。
-
-![dsh update 运行画面](assets/demo-update.svg)
+<p align="center">
+  <img alt="dsh update 运行画面" src="assets/demo-update.svg" width="49%" valign="top">
+  <img alt="dsh update notes -h 帮助画面" src="assets/demo-help.svg" width="49%" valign="top">
+</p>
 
 ## 安装位置与卸载
 
@@ -129,6 +119,7 @@ rm -rf ~/.local/opt/dsh-termux
 
 ## 相关文档
 
+- [CHANGELOG.md](CHANGELOG.md)（[English](CHANGELOG.en.md)）：`dsh-termux` 累积更新日志
 - [PATCHES.md](PATCHES.md)：Android 适配原理、补丁清单与再生方式
 - [CONTRIBUTING.md](CONTRIBUTING.md)：本地开发、`dsh-staging` 隔离试用、测试与发版指南
 - [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd)：推荐搭配的 Termux glibc NSS 模块（接入 Android `netd`）

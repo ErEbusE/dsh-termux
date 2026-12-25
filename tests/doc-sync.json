@@ -1,0 +1,97 @@
+{
+  "pairs": {
+    "README": {
+      "00:_preamble": {
+        "zh": "831b08d6ff18",
+        "en": "85ae1a52707e"
+      },
+      "01:Quick Install": {
+        "zh": "c25a5ac98560",
+        "en": "79c6cb98d6ef"
+      },
+      "02:Updating": {
+        "zh": "1c72dfb1920e",
+        "en": "9a113a9bd904"
+      },
+      "03:Files & Uninstall": {
+        "zh": "74cde17c1f59",
+        "en": "362c63439688"
+      },
+      "04:FAQ": {
+        "zh": "1bc84d2cadec",
+        "en": "253fb91289a1"
+      },
+      "05:Documentation": {
+        "zh": "9f907fdbacb6",
+        "en": "bec94ab3137f"
+      }
+    },
+    "CHANGELOG": {
+      "00:_preamble": {
+        "zh": "deee7fc38c8d",
+        "en": "deee7fc38c8d"
+      },
+      "v3.1.3": {
+        "zh": "96c3999695ea",
+        "en": "eb3b880e00f1"
+      },
+      "v3.1.2": {
+        "zh": "614f0792dd93",
+        "en": "6a514e3340f9"
+      },
+      "v3.1.1": {
+        "zh": "0c8c43274bda",
+        "en": "66687150600a"
+      },
+      "v3.1.0": {
+        "zh": "c9a882bfdbd1",
+        "en": "9639ae474b79"
+      },
+      "v3.0.0": {
+        "zh": "775fcc0636ec",
+        "en": "fb9582df076b"
+      }
+    }
+  },
+  "patches": {
+    "doc": "740b72468bb1",
+    "rules": {
+      "jsonl-materialize-link": "f18ad459feb3",
+      "jsonl-migration-link": "b6ba1ff4968b",
+      "fs-local-legacy-link": "07dcd5493239",
+      "file-ops-create-if-absent": "aa7d9f7d078c",
+      "exec-host-ssh-daemon-link": "51b959885dc2",
+      "sandbox-landlock-tmpdir": "d57fb0cbbfda",
+      "samesite-lax": "9883acf0a2d0",
+      "client-connection-cross-site-navigate": "77a1fb855b98",
+      "attachment-local-durability-and-link": "6c6b545c3353",
+      "terminal-bash-default-shell": "520e49c5f352",
+      "terminal-controller-history-tmpdir": "baae14978b20",
+      "sqlite-link-fallback": "0481a6498442",
+      "liveshare-claim-link-fallback": "ad4455e69b5f",
+      "native-command-termux-desktop": "5ac5982dfba6",
+      "open-in-app-termux-filemanager": "166cc4a3a281"
+    },
+    "envFunctions": {
+      "_dsh_patchelf_set_interpreter": "de9f19da2cd2",
+      "configure_glibc_node": "a92d9b9a3ca3",
+      "configure_glibc_app_binaries": "5831ea7b8412",
+      "run_glibc_node": "1d1c9571c411",
+      "write_dsh_opener": "37c76b607784",
+      "write_dsh_wrapper": "a272b75a00c2"
+    }
+  },
+  "assets": {
+    "sources": {
+      "generatePy": "44323aec11e7",
+      "versions": "8b65ffee0ae6",
+      "uiEmbed": "5188b13bb171",
+      "updateHelp": "40658a5aa6f1"
+    },
+    "svgs": {
+      "assets/demo-install.svg": "7079f91a15f1",
+      "assets/demo-update.svg": "a2240f7efb91",
+      "assets/demo-help.svg": "f84a05d4cd8b"
+    }
+  }
+}

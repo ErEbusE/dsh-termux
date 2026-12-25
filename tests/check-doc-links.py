@@ -45,11 +45,27 @@ def repo_root():
     return out.stdout.strip()
 
 
+SKIP_PREFIXES = (
+    ".agents/notes/archived/",
+    ".agents/notes/rejected/",
+    ".agents/notes/implemented/",
+    ".agents/notes/proposed/",
+)
+
+
 def tracked_markdown():
     out = subprocess.run(
-        ["git", "ls-files", "*.md"], capture_output=True, text=True, check=True
+        ["git", "ls-files", "--cached", "--others", "--exclude-standard", "*.md"],
+        capture_output=True, text=True, check=True,
     )
-    return [p for p in out.stdout.split("\n") if p]
+    seen = set()
+    files = []
+    for p in out.stdout.split("\n"):
+        if not p or p in seen or p.startswith(SKIP_PREFIXES) or not os.path.isfile(p):
+            continue
+        seen.add(p)
+        files.append(p)
+    return sorted(files)
 
 
 def read_lines(path):

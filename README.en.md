@@ -66,29 +66,19 @@ Use `dsh update` to update `dsh`, the bundled Node.js runtime, or the patch set:
 
 ```sh
 dsh update                   # interactive npm version menu (auto-refreshes patches)
-dsh update -y                # update straight to npm latest
-dsh update -t alpha -y       # switch to npm alpha channel
-dsh update -v 0.4.0-alpha.1 -y  # install an exact version (requires >= 0.2.2-rc.5)
-dsh update node              # update bundled Node.js binary (default: pinned LTS)
+dsh update -y                # update to npm latest (or -t alpha / -v VER)
+dsh update node              # update bundled Node.js (supports DSH_NODE_MIRROR or --from)
 dsh update patches           # refresh and re-apply patches only (no npm download)
 dsh update check             # check versions & local Node.js compatibility (read-only)
+dsh update notes             # view release notes (supports notes dsh / --since / --all / --lang)
 ```
 
-| Command / Flag | Effect |
-|---|---|
-| `dsh update` | Refresh patch set if behind, then update `@deepseek-ai/dsh` from npm |
-| `dsh update node` | Download, SHA-256 verify, and atomically replace `node/` (honors `DSH_NODE_MIRROR`) |
-| `dsh update patches` | Refresh `lib/`, `scripts/update.sh`, and `patches/` and re-apply without touching npm |
-| `dsh update check` | Read-only check of local vs remote `dsh-termux` / `dsh` versions and local `Node.js` compatibility |
-| `-t, --tag TAG` | Install a specific npm dist-tag (`latest`, `next`, `alpha`) |
-| `-v, --version VER` | Install an exact `dsh` or `Node.js` version |
-| `-y, --yes` | Auto-accept prompts |
-| `--from PATH` | With `node` or `patches`: use a local directory or archive (offline) |
-| `--force` | With `node`/`patches`: reinstall even when unchanged; with `dsh`: allow downgrade |
+> Run `dsh update -h` or subcommand help (e.g. `dsh update notes -h`) for all flags and examples. `dsh update` never restarts a running `dsh web` — restart it yourself afterwards.
 
-> `dsh update` never restarts a running `dsh web` — restart it yourself afterwards. If local Node.js is below requirement, `dsh update` offers to upgrade Node.js first (or run `dsh update node` anytime).
-
-![dsh update terminal output](assets/demo-update.svg)
+<p align="center">
+  <img alt="dsh update terminal output" src="assets/demo-update.svg" width="49%" valign="top">
+  <img alt="dsh update notes -h terminal output" src="assets/demo-help.svg" width="49%" valign="top">
+</p>
 
 ## Files & Uninstall
 
@@ -129,6 +119,7 @@ Then remove the `# dsh-termux` conditional `PATH` block from your shell RC file.
 
 ## Documentation
 
+- [CHANGELOG.en.md](CHANGELOG.en.md) ([中文](CHANGELOG.md)): cumulative `dsh-termux` release notes
 - [PATCHES.md](PATCHES.md) *(Chinese)*: Android adaptations, patch index, and regeneration guide
 - [CONTRIBUTING.md](CONTRIBUTING.md) *(Chinese)*: local development, `dsh-staging`, testing, and releases
 - [termux-glibc-nss-netd](https://github.com/ErEbusE/termux-glibc-nss-netd): recommended companion glibc NSS module bridging DNS to Android `netd`

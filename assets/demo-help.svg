@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 908" width="580" height="908" role="img" aria-label="Termux · dsh update notes -h">
+  <style>
+    .term-text { font-family: 'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace; font-size: 13px; }
+  </style>
+
+  <!-- Terminal window frame -->
+  <rect x="0.5" y="0.5" width="579" height="907" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <path d="M 1 12.5 Q 1 1 12.5 1 L 567.5 1 Q 579 1 579 12.5 L 579 36.0 L 1 36.0 Z" fill="#161b22"/>
+  <line x1="1" y1="36.0" x2="579" y2="36.0" stroke="#30363d" stroke-width="1"/>
+
+  <!-- Subtle window dots + title -->
+  <circle cx="20" cy="18" r="5" fill="#ff5f56" opacity="0.85"/>
+  <circle cx="38" cy="18" r="5" fill="#ffbd2e" opacity="0.85"/>
+  <circle cx="56" cy="18" r="5" fill="#27c93f" opacity="0.85"/>
+  <text x="290.0" y="22" text-anchor="middle" fill="#8b949e" font-family="'JetBrains Mono', 'SFMono-Regular', ui-monospace, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12">Termux · dsh update notes -h</text>
+
+  <!-- Real PTY TrueColor output -->
+  <g class="term-text">
+    <g class="s0">
+      <text x="22.0" y="68.0" fill="#5686fe" font-weight="700" xml:space="preserve">$ </text>
+      <text x="38.6" y="68.0" fill="#f9fafb" xml:space="preserve">dsh update notes -h</text>
+      <text x="38.6" y="107.0" fill="#5686fe" xml:space="preserve">◆</text>
+      <text x="63.5" y="107.0" fill="#f9fafb" font-weight="700" xml:space="preserve">DeepSeek Harness</text>
+      <text x="212.9" y="107.0" fill="#61666b" xml:space="preserve">·</text>
+      <text x="237.8" y="107.0" fill="#7aaaff" xml:space="preserve">Updater Help · notes</text>
+      <text x="63.5" y="126.5" fill="#81858c" xml:space="preserve">Android arm64 · glibc runtime · zero root</text>
+      <line x1="38.6" y1="141.0" x2="470.2" y2="141.0" stroke="#61666b" stroke-width="1"/>
+      <text x="38.6" y="165.5" fill="#5686fe" xml:space="preserve">▸</text>
+      <text x="55.2" y="165.5" fill="#f9fafb" font-weight="700" xml:space="preserve">Usage</text>
+      <text x="38.6" y="185.0" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="71.8" y="185.0" fill="#f9fafb" font-weight="700" xml:space="preserve">update</text>
+      <text x="129.9" y="185.0" fill="#7aaaff" font-weight="700" xml:space="preserve">notes</text>
+      <text x="179.7" y="185.0" fill="#61666b" xml:space="preserve">[</text>
+      <text x="188.0" y="185.0" fill="#b7c8fe" xml:space="preserve">FLAGS</text>
+      <text x="229.5" y="185.0" fill="#61666b" xml:space="preserve">]</text>
+      <text x="55.2" y="204.5" fill="#81858c" xml:space="preserve">Show local dsh-termux release notes</text>
+      <text x="38.6" y="243.5" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="71.8" y="243.5" fill="#f9fafb" font-weight="700" xml:space="preserve">update</text>
+      <text x="129.9" y="243.5" fill="#7aaaff" font-weight="700" xml:space="preserve">notes</text>
+      <text x="179.7" y="243.5" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="212.9" y="243.5" fill="#61666b" xml:space="preserve">[</text>
+      <text x="221.2" y="243.5" fill="#b7c8fe" xml:space="preserve">FLAGS</text>
+      <text x="262.7" y="243.5" fill="#61666b" xml:space="preserve">]</text>
+      <text x="55.2" y="263.0" fill="#81858c" xml:space="preserve">Show upstream @deepseek-ai/dsh release notes</text>
+      <text x="38.6" y="302.0" fill="#5686fe" xml:space="preserve">▸</text>
+      <text x="55.2" y="302.0" fill="#f9fafb" font-weight="700" xml:space="preserve">Flags</text>
+      <text x="38.6" y="321.5" fill="#7aaaff" xml:space="preserve">-v</text>
+      <text x="55.2" y="321.5" fill="#61666b" xml:space="preserve">,</text>
+      <text x="71.8" y="321.5" fill="#7aaaff" xml:space="preserve">--version</text>
+      <text x="154.8" y="321.5" fill="#b7c8fe" xml:space="preserve">VER</text>
+      <text x="55.2" y="341.0" fill="#81858c" xml:space="preserve">show notes for one exact version (e.g. 3.1.3 or</text>
+      <text x="55.2" y="360.5" fill="#81858c" xml:space="preserve">0.4.0-alpha.1)</text>
+      <text x="38.6" y="399.5" fill="#7aaaff" xml:space="preserve">--since</text>
+      <text x="105.0" y="399.5" fill="#b7c8fe" xml:space="preserve">VER</text>
+      <text x="55.2" y="419.0" fill="#81858c" xml:space="preserve">show cumulative versions strictly newer than VER</text>
+      <text x="38.6" y="458.0" fill="#7aaaff" xml:space="preserve">--all</text>
+      <text x="55.2" y="477.5" fill="#81858c" xml:space="preserve">show all recorded versions</text>
+      <text x="38.6" y="516.5" fill="#7aaaff" xml:space="preserve">--lang</text>
+      <text x="96.7" y="516.5" fill="#f9fafb" xml:space="preserve">zh|en</text>
+      <text x="55.2" y="536.0" fill="#81858c" xml:space="preserve">one-shot language override (persist with DSH_LANG=zh|en)</text>
+      <text x="38.6" y="575.0" fill="#7aaaff" xml:space="preserve">-h</text>
+      <text x="55.2" y="575.0" fill="#61666b" xml:space="preserve">,</text>
+      <text x="71.8" y="575.0" fill="#7aaaff" xml:space="preserve">--help</text>
+      <text x="55.2" y="594.5" fill="#81858c" xml:space="preserve">show this help</text>
+      <text x="38.6" y="633.5" fill="#5686fe" xml:space="preserve">▸</text>
+      <text x="55.2" y="633.5" fill="#f9fafb" font-weight="700" xml:space="preserve">Examples</text>
+      <text x="38.6" y="653.0" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="71.8" y="653.0" fill="#f9fafb" font-weight="700" xml:space="preserve">update</text>
+      <text x="129.9" y="653.0" fill="#7aaaff" font-weight="700" xml:space="preserve">notes</text>
+      <text x="55.2" y="672.5" fill="#81858c" xml:space="preserve">current dsh-termux version</text>
+      <text x="38.6" y="711.5" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="71.8" y="711.5" fill="#f9fafb" font-weight="700" xml:space="preserve">update</text>
+      <text x="129.9" y="711.5" fill="#7aaaff" font-weight="700" xml:space="preserve">notes</text>
+      <text x="179.7" y="711.5" fill="#7aaaff" xml:space="preserve">--since</text>
+      <text x="246.1" y="711.5" fill="#f9fafb" font-weight="700" xml:space="preserve">3.1.0</text>
+      <text x="55.2" y="731.0" fill="#81858c" xml:space="preserve">cumulative changes since v3.1.0</text>
+      <text x="38.6" y="770.0" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="71.8" y="770.0" fill="#f9fafb" font-weight="700" xml:space="preserve">update</text>
+      <text x="129.9" y="770.0" fill="#7aaaff" font-weight="700" xml:space="preserve">notes</text>
+      <text x="179.7" y="770.0" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="212.9" y="770.0" fill="#7aaaff" xml:space="preserve">--since</text>
+      <text x="279.3" y="770.0" fill="#f9fafb" font-weight="700" xml:space="preserve">0.3.0-rc.4</text>
+      <text x="55.2" y="789.5" fill="#81858c" xml:space="preserve">upstream dsh changes since 0.3.0-rc.4</text>
+      <text x="38.6" y="828.5" fill="#f9fafb" font-weight="700" xml:space="preserve">dsh</text>
+      <text x="71.8" y="828.5" fill="#f9fafb" font-weight="700" xml:space="preserve">update</text>
+      <text x="129.9" y="828.5" fill="#7aaaff" font-weight="700" xml:space="preserve">notes</text>
+      <text x="179.7" y="828.5" fill="#7aaaff" xml:space="preserve">--lang</text>
+      <text x="237.8" y="828.5" fill="#f9fafb" font-weight="700" xml:space="preserve">en</text>
+      <text x="55.2" y="848.0" fill="#81858c" xml:space="preserve">view English release notes once</text>
+      <text x="38.6" y="887.0" fill="#81858c" xml:space="preserve">Docs:</text>
+      <text x="88.4" y="887.0" fill="#7aaaff" text-decoration="underline" xml:space="preserve">https://github.com/ErEbusE/dsh-termux</text>
+    </g>
+  </g>
+</svg>

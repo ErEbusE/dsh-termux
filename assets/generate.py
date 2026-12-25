@@ -12,6 +12,8 @@ Usage:
 
 from __future__ import annotations
 
+import fcntl
+import hashlib
 import html
 import os
 import pty
@@ -19,10 +21,12 @@ import re
 import select
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tarfile
 import tempfile
+import termios
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -62,6 +66,7 @@ DSH_ART_ROWS = [
 DSH_ROW_COLORS = [DS_BLUE_500, DS_BLUE_450, DS_BLUE_300, DS_ICE]
 
 ANSI_CSI_RE = re.compile(r"\x1b\[([0-9;?]*)([A-Za-z])")
+OSC8_RE = re.compile(r"\x1b\]8;;[^\x1b\x07]*(?:\x1b\\|\x07)")
 
 
 @dataclass
@@ -70,6 +75,7 @@ class Run:
     text: str
     color: str
     bold: bool
+    underline: bool = False
 
 
 def read_repo_versions() -> tuple[str, str, str]:
@@ -181,16 +187,18 @@ def generate_logo(theme: str) -> str:
 
 def parse_ansi_line(raw_line: str) -> list[Run]:
     """Parse a single ANSI-colored line into column-positioned Runs."""
+    raw_line = OSC8_RE.sub("", raw_line)
     runs: list[Run] = []
     color = DS_TEXT
     bold = False
+    underline = False
     col = 0
     pos = 0
 
     for m in ANSI_CSI_RE.finditer(raw_line):
         chunk = raw_line[pos : m.start()]
         if chunk:
-            runs.append(Run(col=col, text=chunk, color=color, bold=bold))
+            runs.append(Run(col=col, text=chunk, color=color, bold=bold, underline=underline))
             col += len(chunk)
         params, cmd = m.group(1), m.group(2)
         if cmd == "m":
@@ -201,8 +209,13 @@ def parse_ansi_line(raw_line: str) -> list[Run]:
                 if p == "0":
                     color = DS_TEXT
                     bold = False
+                    underline = False
                 elif p == "1":
                     bold = True
+                elif p == "4":
+                    underline = True
+                elif p == "24":
+                    underline = False
                 elif p == "38" and i + 4 < len(parts) and parts[i + 1] == "2":
                     r, g, b = int(parts[i + 2]), int(parts[i + 3]), int(parts[i + 4])
                     color = f"#{r:02x}{g:02x}{b:02x}"
@@ -212,7 +225,7 @@ def parse_ansi_line(raw_line: str) -> list[Run]:
 
     tail = raw_line[pos:]
     if tail:
-        runs.append(Run(col=col, text=tail, color=color, bold=bold))
+        runs.append(Run(col=col, text=tail, color=color, bold=bold, underline=underline))
     return runs
 
 
@@ -266,9 +279,16 @@ def parse_pty_stream(raw: str) -> tuple[list[list[Run]], dict[int, list[list[Run
     return final_lines, cr_frames
 
 
-def run_pty(cmd: list[str], env: dict[str, str], stdin_devnull: bool = False) -> tuple[int, str]:
+def run_pty(
+    cmd: list[str],
+    env: dict[str, str],
+    stdin_devnull: bool = False,
+    cols: int = 72,
+    rows: int = 44,
+) -> tuple[int, str]:
     """Run a command attached to a real TrueColor PTY and capture its full stream."""
     master_fd, slave_fd = pty.openpty()
+    fcntl.ioctl(master_fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     stdin_arg = subprocess.DEVNULL if stdin_devnull else slave_fd
     proc = subprocess.Popen(
         cmd,
@@ -364,20 +384,41 @@ def capture_install_demo(
             '#!/bin/sh\nif [ "${1:-}" = "-m" ]; then echo "aarch64"; else echo "Linux"; fi\n',
         )
 
-        # Simulate realistic 46.2 MB download progression so install.sh's own
-        # download_with_progress / print_progress emits genuine TrueColor gradient bars.
+        # Simulate realistic 46.2 MB download progression + valid SHA256SUMS
         total_bytes = 48444211  # 46.2 MB
         prog_state = root / "dl-progress.bytes"
+        tar_sha = hashlib.sha256(tar_path.read_bytes()).hexdigest()
+        sums_path = root / "SHA256SUMS"
+        sums_path.write_text(f"{tar_sha}  dsh-termux-runtime.tar.gz\n", encoding="utf-8")
         write_exec(
             tools / "curl",
             f"""#!/bin/sh
 headers=""
+out=""
+write_fmt=""
+url=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -D) headers="$2"; shift ;;
+    -o) out="$2"; shift ;;
+    -w) write_fmt="$2"; shift ;;
+    http://*|https://*) url="$1" ;;
   esac
   shift
 done
+case "$url" in
+  *SHA256SUMS*)
+    if [ -n "$out" ]; then
+      cp "{sums_path}" "$out"
+    else
+      cat "{sums_path}"
+    fi
+    if [ "$write_fmt" = "%{{http_code}}" ]; then
+      printf '200'
+    fi
+    exit 0
+    ;;
+esac
 if [ -n "$headers" ]; then
   printf 'HTTP/1.1 200 OK\\r\\nContent-Length: {total_bytes}\\r\\n\\r\\n' > "$headers"
 fi
@@ -385,7 +426,11 @@ for pct in 22 48 76 100; do
   echo $(( {total_bytes} * pct / 100 )) > "{prog_state}"
   sleep 0.16
 done
-cat "{tar_path}"
+if [ -n "$out" ]; then
+  cp "{tar_path}" "$out"
+else
+  cat "{tar_path}"
+fi
 """,
         )
         real_stat = shutil.which("stat") or "/usr/bin/stat"
@@ -430,10 +475,13 @@ exec "{real_stat}" "$@"
 
 
 def capture_update_demo(
-    proj_ver: str, node_ver: str, dsh_ver: str
+    proj_ver: str, node_ver: str, dsh_ver: str, cols: int = 58
 ) -> tuple[list[list[Run]], dict[int, list[list[Run]]]]:
-    """Run real scripts/update.sh -y in an offline TrueColor PTY and capture output."""
-    old_dsh = previous_rc(dsh_ver)
+    """Run real scripts/update.sh -y in an offline narrow TrueColor PTY."""
+    old_dsh = "0.3.0-rc.4" if dsh_ver.startswith("0.4.") else previous_rc(dsh_ver)
+    host_node = shutil.which("node")
+    if not host_node:
+        raise RuntimeError("node not found in PATH for v3 patch engine demo")
     tmp_base = os.environ.get("TMPDIR") or None
     with tempfile.TemporaryDirectory(prefix="dsh-demo-update-", dir=tmp_base) as tmp:
         root = Path(tmp)
@@ -457,9 +505,23 @@ def capture_update_demo(
             d.mkdir(parents=True, exist_ok=True)
 
         shutil.copy(REPO / "lib" / "common.sh", rt / "lib" / "common.sh")
+        shutil.copy(REPO / "lib" / "patches.sh", rt / "lib" / "patches.sh")
+        shutil.copy(REPO / "lib" / "changelog.mjs", rt / "lib" / "changelog.mjs")
         shutil.copy(REPO / "scripts" / "update.sh", rt / "scripts" / "update.sh")
+        shutil.copy(REPO / "patches" / "apply.mjs", rt / "patches" / "apply.mjs")
+        shutil.copy(REPO / "patches" / "compat-v2.patch", rt / "patches" / "compat-v2.patch")
         (rt / "VERSION").write_text(f"{proj_ver}\n", encoding="utf-8")
         (rt / "NODE_VERSION").write_text(f"{node_ver}\n", encoding="utf-8")
+        (rt / "UPSTREAM_CHANGELOG.en.md").write_text(
+            f"## v{dsh_ver} (2026-12-23)\n\n"
+            "### New Features\n\n"
+            "- Add per-task auxiliary model configuration.\n"
+            "- Support multiple local directories per workspace.\n\n"
+            "## v0.3.0-rc.5 (2026-12-23)\n\n"
+            "### Improvements\n\n"
+            "- Allow omitting description in shell tool calls.\n",
+            encoding="utf-8",
+        )
         (rt / "app" / "node_modules" / "@deepseek-ai" / "dsh" / "lib" / "bin.js").write_text(
             "// mock dsh\n", encoding="utf-8"
         )
@@ -468,25 +530,18 @@ def capture_update_demo(
         )
         mock_target = rt / "app" / "node_modules" / "@deepseek-ai" / "dsh-mock" / "lib" / "index.js"
         mock_target.write_text("const x = 1;\n", encoding="utf-8")
-        (rt / "patches" / "mock-fix.patch").write_text(
-            "diff --git a/dsh-mock/lib/index.js b/dsh-mock/lib/index.js\n"
-            "--- a/dsh-mock/lib/index.js\n"
-            "+++ b/dsh-mock/lib/index.js\n"
-            "@@ -1 +1 @@\n"
-            "-const x = 1;\n"
-            "+const x = 1; // dsh-mock-marker\n",
+        (rt / "patches" / "rules.mjs").write_text(
+            'export const PATCH_RULES = [\n'
+            '  {\n'
+            '    id: "mock-termux-fix",\n'
+            '    required: true,\n'
+            '    targets: [{ rel: "dsh-mock/lib/index.js", marker: "dsh-mock-marker" }],\n'
+            '    apply(src) { return src.replace("const x = 1;", "const x = 1; // dsh-mock-marker"); },\n'
+            '  },\n'
+            '];\n'
+            'export const GLOBAL_INVARIANTS = [];\n',
             encoding="utf-8",
         )
-        # Re-use real lib/patches.sh structure with single mock patch so git-apply runs authentically
-        patches_src = (REPO / "lib" / "patches.sh").read_text(encoding="utf-8")
-        patches_mod = re.sub(
-            r"^DSH_PATCH_SET=\(.*?^\)",
-            'DSH_PATCH_SET=(\n  "mock-fix.patch:dsh-mock/lib/index.js:dsh-mock-marker"\n)',
-            patches_src,
-            count=1,
-            flags=re.S | re.M,
-        )
-        (rt / "lib" / "patches.sh").write_text(patches_mod, encoding="utf-8")
 
         ver_state = root / "dsh-ver.txt"
         ver_state.write_text(old_dsh, encoding="utf-8")
@@ -539,9 +594,12 @@ fi
                 "DSH_RUNTIME_DIR": str(rt),
                 "DSH_BIN_DIR": str(bin_dir),
                 "DSH_CMD_NAME": "dsh",
+                "DSH_PATCH_NODE": host_node,
+                "DSH_LANG": "en",
+                "DSH_UPSTREAM_NOTES_OFFLINE": "1",
                 "TERM": "xterm-256color",
                 "COLORTERM": "truecolor",
-                "COLUMNS": "68",
+                "COLUMNS": str(cols),
             }
         )
         env.pop("NO_COLOR", None)
@@ -550,14 +608,66 @@ fi
             ["bash", str(rt / "scripts" / "update.sh"), "-y"],
             env=env,
             stdin_devnull=True,
+            cols=cols,
         )
         if rc != 0:
             raise RuntimeError(f"scripts/update.sh -y failed (rc={rc}):\n{raw}")
         return parse_pty_stream(raw)
 
 
+def capture_help_demo(cols: int = 56) -> tuple[list[list[Run]], dict[int, list[list[Run]]]]:
+    """Run real scripts/update.sh notes -h in a narrow TrueColor PTY."""
+    env = os.environ.copy()
+    env.update(
+        {
+            "DSH_CMD_NAME": "dsh",
+            "TERM": "xterm-256color",
+            "COLORTERM": "truecolor",
+            "COLUMNS": str(cols),
+        }
+    )
+    env.pop("NO_COLOR", None)
+    rc, raw = run_pty(
+        ["bash", str(REPO / "scripts" / "update.sh"), "notes", "-h"],
+        env=env,
+        stdin_devnull=True,
+        cols=cols,
+        rows=50,
+    )
+    if rc != 0:
+        raise RuntimeError(f"scripts/update.sh notes -h failed (rc={rc}):\n{raw}")
+    return parse_pty_stream(raw)
+
+
 def plain_text(runs: list[Run]) -> str:
     return "".join(r.text for r in runs)
+
+
+def wrap_runs_to_cols(lines: list[list[Run]], wrap_cols: int) -> list[list[Run]]:
+    """Soft-wrap any parsed PTY line whose plain text exceeds wrap_cols (like Termux)."""
+    out: list[list[Run]] = []
+    for runs in lines:
+        if not runs or len(plain_text(runs)) <= wrap_cols:
+            out.append(runs)
+            continue
+        cur: list[Run] = []
+        col = 0
+        for r in runs:
+            txt = r.text
+            while txt:
+                room = wrap_cols - col
+                if room <= 0:
+                    out.append(cur)
+                    cur = []
+                    col = 0
+                    room = wrap_cols
+                piece = txt[:room]
+                cur.append(Run(col=col, text=piece, color=r.color, bold=r.bold, underline=r.underline))
+                col += len(piece)
+                txt = txt[room:]
+        if cur:
+            out.append(cur)
+    return out
 
 
 def render_terminal_svg(
@@ -566,6 +676,9 @@ def render_terminal_svg(
     lines: list[list[Run]],
     cr_frames: dict[int, list[list[Run]]],
     anim_mode: str,
+    min_cols: int = 68,
+    min_width: int = 720,
+    wrap_cols: int | None = None,
 ) -> str:
     """Render parsed PTY lines + progress/spinner frames into an animated SVG."""
     cw = 8.3
@@ -580,12 +693,15 @@ def render_terminal_svg(
         Run(col=0, text="$ ", color=DS_BLUE_450, bold=True),
         Run(col=2, text=prompt_cmd, color=DS_TEXT, bold=False),
     ]
+    if wrap_cols is not None:
+        lines = wrap_runs_to_cols(lines, wrap_cols)
+        cr_frames = {}
     all_lines: list[list[Run]] = [prompt_runs] + lines
     shifted_cr: dict[int, list[list[Run]]] = {k + 1: v for k, v in cr_frames.items()}
 
     # Compute SVG width/height
-    max_cols = max((len(plain_text(ln)) for ln in all_lines), default=64)
-    width = max(720, int(pad_x * 2 + max(max_cols, 68) * cw + 16))
+    max_cols = max((len(plain_text(ln)) for ln in all_lines), default=min_cols)
+    width = max(min_width, int(pad_x * 2 + max(max_cols, min_cols) * cw + 16))
     height = int(titlebar_h + pad_top + len(all_lines) * rh + pad_bot)
 
     # Identify 4-row `dsh` completion banner start line (if present)
@@ -688,11 +804,42 @@ def render_terminal_svg(
                 continue
             x = pad_x + r.col * cw
             weight = ' font-weight="700"' if r.bold else ""
+            deco = ' text-decoration="underline"' if r.underline else ""
             elems.append(
-                f'<text x="{x:.1f}" y="{y_base:.1f}" fill="{r.color}"{weight} '
+                f'<text x="{x:.1f}" y="{y_base:.1f}" fill="{r.color}"{weight}{deco} '
                 f'xml:space="preserve">{html.escape(r.text)}</text>'
             )
         return "\n      ".join(elems)
+
+    if anim_mode == "static":
+        css_lines = [f".term-text {{ font-family: {FONT_STACK}; font-size: 13px; }}"]
+        static_elems = [render_runs_svg(idx, ln) for idx, ln in enumerate(all_lines) if ln]
+        joined = "\n      ".join(e for e in static_elems if e)
+        body_groups = [f'    <g class="s0">\n      {joined}\n    </g>']
+        style_block = "\n    ".join(css_lines)
+        groups_block = "\n".join(body_groups)
+        return f"""<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" width="{width}" height="{height}" role="img" aria-label="{html.escape(title)}">
+  <style>
+    {style_block}
+  </style>
+
+  <!-- Terminal window frame -->
+  <rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="12" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <path d="M 1 12.5 Q 1 1 12.5 1 L {width - 12.5} 1 Q {width - 1} 1 {width - 1} 12.5 L {width - 1} {titlebar_h} L 1 {titlebar_h} Z" fill="#161b22"/>
+  <line x1="1" y1="{titlebar_h}" x2="{width - 1}" y2="{titlebar_h}" stroke="#30363d" stroke-width="1"/>
+
+  <!-- Subtle window dots + title -->
+  <circle cx="20" cy="18" r="5" fill="#ff5f56" opacity="0.85"/>
+  <circle cx="38" cy="18" r="5" fill="#ffbd2e" opacity="0.85"/>
+  <circle cx="56" cy="18" r="5" fill="#27c93f" opacity="0.85"/>
+  <text x="{width / 2:.1f}" y="22" text-anchor="middle" fill="#8b949e" font-family="{FONT_STACK}" font-size="12">{html.escape(title)}</text>
+
+  <!-- Real PTY TrueColor output -->
+  <g class="term-text">
+{groups_block}
+  </g>
+</svg>
+"""
 
     # Assign logical reveal stages for calm, legible CSS animation
     # Stage 0: prompt + header
@@ -857,18 +1004,37 @@ def main() -> int:
     inst_out.write_text(inst_svg, encoding="utf-8")
     print(f"    wrote {inst_out.relative_to(REPO)} ({inst_out.stat().st_size} bytes, {len(inst_lines)} lines)")
 
-    # 3. Real-PTY update.sh -y demo SVG
-    upd_lines, upd_cr = capture_update_demo(proj_ver, node_ver, dsh_ver)
+    # 3. Real-PTY narrow-screen update.sh -y demo SVG (paired side-by-side with help)
+    upd_lines, upd_cr = capture_update_demo(proj_ver, node_ver, dsh_ver, cols=62)
     upd_svg = render_terminal_svg(
-        title="Termux · dsh update -y (Android arm64)",
+        title="Termux · dsh update -y",
         prompt_cmd="dsh update -y",
         lines=upd_lines,
         cr_frames=upd_cr,
         anim_mode="update",
+        min_cols=62,
+        min_width=580,
+        wrap_cols=62,
     )
     upd_out = ASSETS / "demo-update.svg"
     upd_out.write_text(upd_svg, encoding="utf-8")
     print(f"    wrote {upd_out.relative_to(REPO)} ({upd_out.stat().st_size} bytes, {len(upd_lines)} lines)")
+
+    # 4. Real-PTY narrow-screen update.sh notes -h demo SVG (paired side-by-side with update)
+    help_lines, help_cr = capture_help_demo(cols=62)
+    help_svg = render_terminal_svg(
+        title="Termux · dsh update notes -h",
+        prompt_cmd="dsh update notes -h",
+        lines=help_lines,
+        cr_frames=help_cr,
+        anim_mode="static",
+        min_cols=62,
+        min_width=580,
+        wrap_cols=62,
+    )
+    help_out = ASSETS / "demo-help.svg"
+    help_out.write_text(help_svg, encoding="utf-8")
+    print(f"    wrote {help_out.relative_to(REPO)} ({help_out.stat().st_size} bytes, {len(help_lines)} lines)")
 
     return 0
 

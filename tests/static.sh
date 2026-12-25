@@ -14,23 +14,27 @@ for arg in "$@"; do
   esac
 done
 
-# 1. Shell syntax (bash -n) over every tracked .sh file
-rc=0
-count=0
+# Collect tracked and non-ignored untracked .sh files that exist on disk so
+# local checks handle unstaged additions/deletions before commit.
+sh_files=()
 while IFS= read -r f; do
-  [ -n "$f" ] || continue
-  count=$((count + 1))
+  [ -n "$f" ] && [ -f "$f" ] || continue
+  sh_files+=("$f")
+done < <(git ls-files --cached --others --exclude-standard '*.sh' | sort -u)
+
+# 1. Shell syntax (bash -n) over every active .sh file
+rc=0
+for f in "${sh_files[@]}"; do
   bash -n "$f" || { echo "FAIL: bash -n failed on $f" >&2; rc=1; }
-done < <(git ls-files '*.sh')
+done
 [ "$rc" = 0 ] || exit 1
-echo "OK: bash -n clean ($count scripts)"
+echo "OK: bash -n clean (${#sh_files[@]} scripts)"
 
 # 2. ShellCheck (severity=warning, following sourced helpers relative to SCRIPTDIR)
 if command -v shellcheck >/dev/null 2>&1; then
   shellcheck --version | sed -n '/^version:/p'
-  mapfile -t files < <(git ls-files '*.sh')
-  shellcheck -s bash -x -P SCRIPTDIR -S warning "${files[@]}"
-  echo "OK: shellcheck clean at severity=warning (${#files[@]} scripts)"
+  shellcheck -s bash -x -P SCRIPTDIR -S warning "${sh_files[@]}"
+  echo "OK: shellcheck clean at severity=warning (${#sh_files[@]} scripts)"
 elif [ "$REQUIRE_SHELLCHECK" = 1 ]; then
   echo "FAIL: shellcheck is required but not found in PATH" >&2
   exit 1
@@ -39,12 +43,13 @@ else
 fi
 
 # 3. Node.js patch engine & v2.2.1 compat stub integrity
-for f in patches/apply.mjs patches/rules.mjs patches/compat-v2.patch; do
-  [ -f "$f" ] || { echo "FAIL: missing required patch engine file: $f" >&2; exit 1; }
+for f in patches/apply.mjs patches/rules.mjs patches/compat-v2.patch lib/changelog.mjs CHANGELOG.md; do
+  [ -f "$f" ] || { echo "FAIL: missing required patch/changelog file: $f" >&2; exit 1; }
 done
 if command -v node >/dev/null 2>&1; then
   node --check patches/apply.mjs || { echo "FAIL: syntax error in patches/apply.mjs" >&2; exit 1; }
   node --check patches/rules.mjs || { echo "FAIL: syntax error in patches/rules.mjs" >&2; exit 1; }
+  node --check lib/changelog.mjs || { echo "FAIL: syntax error in lib/changelog.mjs" >&2; exit 1; }
   node patches/apply.mjs check-rules
 else
   echo "FAIL: node is required to validate patches/apply.mjs and patches/rules.mjs" >&2
@@ -147,7 +152,7 @@ if grep -qv '^#' <<< "$win"; then
   echo "FAIL: non-comment lines inside help-begin/help-end in $f" >&2
   exit 1
 fi
-for flag in node patches check -t --tag -v --version -y --yes --from --force -h --help; do
+for flag in node patches check notes -t --tag -v --version -y --yes --from --since --all --lang --force -h --help; do
   grep -qF -- "$flag" <<< "$win" \
     || { echo "FAIL: help block in $f does not document $flag" >&2; exit 1; }
 done
@@ -157,12 +162,15 @@ diff <(printf '%s\n' "$out") <(printf '%s\n' "$win") \
   || { echo "FAIL: update.sh -h output drifted from help sentinels" >&2; exit 1; }
 echo "OK: updater help sentinels & flags"
 
-# 6. Patch-set packer members (packaging/build-patchset.sh --list)
+# 6. Patch-set packer members (packaging/build-patchset.sh --list) & Node tooling syntax
 list_out="$(bash packaging/build-patchset.sh --list)"
-for m in lib/common.sh lib/patches.sh scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION; do
+for m in lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
   grep -qx "$m" <<< "$list_out" || { echo "FAIL: $m missing from build-patchset.sh --list" >&2; exit 1; }
 done
-echo "OK: packaging/build-patchset.sh --list members"
+for js in lib/changelog.mjs packaging/sync-upstream-changelog.mjs tests/doc-sync.mjs; do
+  node --check "$js" || { echo "FAIL: syntax error in $js" >&2; exit 1; }
+done
+echo "OK: packaging/build-patchset.sh --list members & Node tooling syntax"
 
 # 7. GitHub Actions workflow & composite action YAML syntax
 python3 - <<'PY' || exit 1
