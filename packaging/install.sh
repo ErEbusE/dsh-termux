@@ -877,33 +877,26 @@ elif declare -F dsh_ensure_path_in_rc >/dev/null 2>&1; then
     ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
   elif ! declare -F dsh_rc_has_path_guard >/dev/null 2>&1 && [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
     ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
-  else
-    if [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
-      path_prompt="Update PATH in $RC_DISPLAY to '$(dsh_display_path "$BIN_DIR")' (# dsh-termux)?"
-    else
-      path_prompt="Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged # dsh-termux)?"
-    fi
-    if ask_yes_no "$path_prompt"; then
-      if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
-        if [ "${DSH_PATH_STATUS:-}" = "added" ]; then
-          PATH_ADDED=1
-          ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
-        elif [ "${DSH_PATH_STATUS:-}" = "updated" ]; then
-          PATH_ADDED=1
-          ui_ok "Shell PATH" "updated conditional guard in $RC_DISPLAY"
-        else
-          ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
-        fi
-      elif [ "${DSH_PATH_STATUS:-}" = "conflict" ]; then
-        ui_warn "Shell PATH" "existing # dsh-termux block in $RC_DISPLAY is customized; update manually:"
-        dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
+  elif [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
+    ui_warn "Shell PATH" "existing # dsh-termux block in $RC_DISPLAY points to another path; update manually:"
+    dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
+  elif ask_yes_no "Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged # dsh-termux)?"; then
+    if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
+      if [ "${DSH_PATH_STATUS:-}" = "added" ]; then
+        PATH_ADDED=1
+        ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
       else
-        ui_warn "Shell PATH" "could not write $RC_DISPLAY — add manually:"
-        dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
+        ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
       fi
+    elif [ "${DSH_PATH_STATUS:-}" = "mismatch" ]; then
+      ui_warn "Shell PATH" "existing # dsh-termux block in $RC_DISPLAY points to another path; update manually:"
+      dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
     else
-      ui_info "Shell PATH" "skipped (run '$(dsh_display_path "$WRAPPER")' directly)"
+      ui_warn "Shell PATH" "could not write $RC_DISPLAY — add manually:"
+      dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
     fi
+  else
+    ui_info "Shell PATH" "skipped (run '$(dsh_display_path "$WRAPPER")' directly)"
   fi
 else
   # Backward-compatibility fallback when installing older pre-2.0.4 tarballs

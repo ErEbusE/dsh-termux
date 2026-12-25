@@ -570,27 +570,49 @@ before_rc_cksum="$(cksum < "$P_HOME/.bashrc")"
 after_rc_cksum="$(cksum < "$P_HOME/.bashrc")"
 [ "$before_rc_cksum" = "$after_rc_cksum" ] || fail "second dsh_ensure_path_in_rc modified .bashrc"
 
-# Changing bin_dir updates existing # dsh-termux block in-place (keeps surrounding lines & single tag)
+# Changing bin_dir leaves existing # dsh-termux block untouched and reports mismatch
 P_BIN_NEW="$P_HOME/.local/custom-bin"
 mkdir -p "$P_BIN_NEW"
 printf '# before-sentinel\n' > "$P_HOME/.bashrc.tmp"
 cat "$P_HOME/.bashrc" >> "$P_HOME/.bashrc.tmp"
 printf '# after-sentinel\n' >> "$P_HOME/.bashrc.tmp"
 mv "$P_HOME/.bashrc.tmp" "$P_HOME/.bashrc"
+mismatch_cksum="$(cksum < "$P_HOME/.bashrc")"
 (
   export HOME="$P_HOME"
   export DSH_SHELL="/usr/bin/bash"
-  dsh_ensure_path_in_rc "$P_BIN_NEW"
-  [ "${DSH_PATH_STATUS:-}" = "updated" ] || fail "expected updated on bin_dir change, got '${DSH_PATH_STATUS:-}'"
+  mm_rc=0
+  dsh_ensure_path_in_rc "$P_BIN_NEW" || mm_rc=$?
+  [ "$mm_rc" = "1" ] || fail "expected rc=1 on bin_dir mismatch, got '$mm_rc'"
+  [ "${DSH_PATH_STATUS:-}" = "mismatch" ] || fail "expected mismatch on bin_dir change, got '${DSH_PATH_STATUS:-}'"
 )
-[ "$(grep -cF '# dsh-termux' "$P_HOME/.bashrc")" = "1" ] || fail "updating PATH guard duplicated # dsh-termux"
-grep -qF '# before-sentinel' "$P_HOME/.bashrc" || fail "updating PATH guard lost leading content"
-grep -qF '# after-sentinel' "$P_HOME/.bashrc" || fail "updating PATH guard lost trailing content"
-# shellcheck disable=SC2016
-grep -qF '*":$HOME/.local/custom-bin:"*)' "$P_HOME/.bashrc" || fail "updating PATH guard did not write new bin_dir"
-if grep -qF '$HOME/.local/bin:' "$P_HOME/.bashrc"; then
-  fail "updating PATH guard left old bin_dir behind"
-fi
+[ "$mismatch_cksum" = "$(cksum < "$P_HOME/.bashrc")" ] || fail "mismatch unexpectedly modified .bashrc"
+
+# Symlinked dotfiles RC: first append follows symlink; mismatch keeps symlink & target intact
+P_SYM_HOME="$TMP/path-symlink-home"
+P_DOTFILES="$TMP/path-dotfiles"
+mkdir -p "$P_SYM_HOME" "$P_DOTFILES"
+printf '# dotfiles-base\n' > "$P_DOTFILES/bashrc"
+ln -s "$P_DOTFILES/bashrc" "$P_SYM_HOME/.bashrc"
+(
+  export HOME="$P_SYM_HOME"
+  export DSH_SHELL="/usr/bin/bash"
+  dsh_ensure_path_in_rc "$P_BIN"
+  [ "${DSH_PATH_STATUS:-}" = "added" ] || fail "symlink RC expected added, got '${DSH_PATH_STATUS:-}'"
+)
+[ -L "$P_SYM_HOME/.bashrc" ] || fail "first dsh_ensure_path_in_rc broke RC symlink"
+grep -qF '# dsh-termux' "$P_DOTFILES/bashrc" || fail "first dsh_ensure_path_in_rc did not write into symlink target"
+sym_cksum="$(cksum < "$P_DOTFILES/bashrc")"
+(
+  export HOME="$P_SYM_HOME"
+  export DSH_SHELL="/usr/bin/bash"
+  mm_rc=0
+  dsh_ensure_path_in_rc "$P_BIN_NEW" || mm_rc=$?
+  [ "$mm_rc" = "1" ] || fail "symlink RC mismatch expected rc=1, got '$mm_rc'"
+  [ "${DSH_PATH_STATUS:-}" = "mismatch" ] || fail "symlink RC expected mismatch, got '${DSH_PATH_STATUS:-}'"
+)
+[ -L "$P_SYM_HOME/.bashrc" ] || fail "mismatch dsh_ensure_path_in_rc broke RC symlink"
+[ "$sym_cksum" = "$(cksum < "$P_DOTFILES/bashrc")" ] || fail "mismatch unexpectedly modified symlink target"
 
 # validate_abs_path rejects whitespace and shell metacharacters
 for bad_p in "rel/path" "/has space" '/has$var' '/has`cmd`' '/has"quote' '/has\slash'; do
@@ -625,17 +647,17 @@ grep -qF 'case ":$PATH:" in' "$P_ZDOT/.zshrc" || fail ".zshrc missing POSIX case
 # shellcheck disable=SC2016
 grep -qF 'if not contains -- "$HOME/.local/bin" $PATH' "$P_XDG/fish/config.fish" \
   || fail "config.fish missing contains guard"
+fish_cksum="$(cksum < "$P_XDG/fish/config.fish")"
 (
   export HOME="$P_HOME"
   export XDG_CONFIG_HOME="$P_XDG"
   export DSH_SHELL="/usr/bin/fish"
-  dsh_ensure_path_in_rc "$P_BIN_NEW"
-  [ "${DSH_PATH_STATUS:-}" = "updated" ] || fail "fish expected updated on bin_dir change, got '${DSH_PATH_STATUS:-}'"
+  mm_rc=0
+  dsh_ensure_path_in_rc "$P_BIN_NEW" || mm_rc=$?
+  [ "$mm_rc" = "1" ] || fail "fish expected rc=1 on bin_dir mismatch, got '$mm_rc'"
+  [ "${DSH_PATH_STATUS:-}" = "mismatch" ] || fail "fish expected mismatch on bin_dir change, got '${DSH_PATH_STATUS:-}'"
 )
-[ "$(grep -cF '# dsh-termux' "$P_XDG/fish/config.fish")" = "1" ] || fail "fish PATH update duplicated # dsh-termux"
-# shellcheck disable=SC2016
-grep -qF 'if not contains -- "$HOME/.local/custom-bin" $PATH' "$P_XDG/fish/config.fish" \
-  || fail "fish config.fish did not update to new bin_dir"
+[ "$fish_cksum" = "$(cksum < "$P_XDG/fish/config.fish")" ] || fail "fish mismatch unexpectedly modified config.fish"
 
 (
   export HOME="$P_HOME"
@@ -1869,6 +1891,40 @@ grep -qF 'tampered' "$PE_B" || fail "partial reverse overwrote tampered pkg-b"
 [ -d "$PE_DIR/.dsh-termux-patches" ] || fail "partial reverse deleted .dsh-termux-patches state dir"
 echo "OK: patches/apply.mjs rollback restores diskBuf (syntax + invariant) and partial reverse exits 1"
 
+# Cross-file invariant: dsh-host-open-in-app importing __dshTermuxDesktop fails closed when dsh-native-command lacks export
+XF_DIR="$TMP/patch-cross-file"
+XF_NC="$XF_DIR/node_modules/@deepseek-ai/dsh-native-command/lib/index.js"
+XF_OIA="$XF_DIR/node_modules/@deepseek-ai/dsh-host-open-in-app/lib/index.js"
+mkdir -p "$(dirname "$XF_NC")" "$(dirname "$XF_OIA")"
+printf 'export const ok = 1;\n' > "$XF_NC"
+printf 'import { ok, } from "@deepseek-ai/dsh-native-command";\nexport const x = ok;\n' > "$XF_OIA"
+xf_oia_orig="$(cat "$XF_OIA")"
+cat > "$TMP/pe-rules-crossfile.mjs" <<'PERXF'
+import { GLOBAL_INVARIANTS as REAL_INVARIANTS } from "./patches/rules.mjs";
+export const PATCH_RULES = [
+  {
+    id: "inject-orphan-import",
+    required: true,
+    targets: [{ rel: "dsh-host-open-in-app/lib/index.js", marker: "__dshTermuxDesktop" }],
+    apply(src) {
+      return src.replace(
+        /import \{([^}]+)\} from "@deepseek-ai\/dsh-native-command";/,
+        (_, names) => `import {${names.replace(/,\s*$/, "")}, __dshTermuxDesktop } from "@deepseek-ai/dsh-native-command";`,
+      );
+    },
+  },
+];
+export const GLOBAL_INVARIANTS = REAL_INVARIANTS.filter((i) => i.id === "termux-desktop-shared-export");
+PERXF
+sed -i "s|./patches/rules.mjs|$REPO/patches/rules.mjs|" "$TMP/pe-rules-crossfile.mjs"
+xf_rc=0
+xf_err="$(DSH_PATCH_RULES="$TMP/pe-rules-crossfile.mjs" node "$REPO/patches/apply.mjs" apply "$XF_DIR" 2>&1 >/dev/null)" || xf_rc=$?
+[ "$xf_rc" -ne 0 ] || fail "cross-file invariant failed to catch missing __dshTermuxDesktop export"
+grep -qF 'termux-desktop-shared-export' <<< "$xf_err" \
+  || fail "cross-file invariant failure missing id: $xf_err"
+[ "$(cat "$XF_OIA")" = "$xf_oia_orig" ] || fail "cross-file invariant failure did not roll back dsh-host-open-in-app"
+echo "OK: patches/apply.mjs enforces cross-file termux-desktop-shared-export invariant and rolls back"
+
 # --- 14. Updater SemVer auto-refresh, EOF prompts, patch validation, build floor
 # 14a. auto_refresh_machinery must NOT downgrade a newer local VERSION (9.9.9 > v3.1.3)
 U_AHEAD_RT="$TMP/upd-ahead-rt"
@@ -1919,6 +1975,28 @@ PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
   bash "$U_RT/scripts/update.sh" patches --from "$U_BADRULES" >/dev/null 2>&1 || bad_rules_rc=$?
 [ "$bad_rules_rc" -ne 0 ] || fail "validate_patch_set accepted staged rules.mjs with syntax error"
+
+# 14c2. validate_patch_set fails closed when no executable Node is available
+NO_NODE_BIN="$TMP/no-node-bin"
+mkdir -p "$NO_NODE_BIN"
+for tool in bash cat awk grep sed tr head mkdir rm; do
+  tpath="$(command -v "$tool" || true)"
+  [ -n "$tpath" ] && ln -sf "$tpath" "$NO_NODE_BIN/$tool"
+done
+no_node_rc=0
+(
+  # shellcheck source=../lib/common.sh
+  source "$REPO/lib/common.sh"
+  # shellcheck disable=SC2034
+  APP_DIR="$TMP/empty-app-no-node"
+  # shellcheck disable=SC2034
+  NODE_BIN="/nonexistent/node"
+  unset DSH_PATCH_NODE
+  VFN="$(sed -n '/^validate_patch_set() {/,/^}/p' "$REPO/scripts/update.sh")"
+  eval "$VFN"
+  PATH="$NO_NODE_BIN" validate_patch_set "$U_FROM" >/dev/null 2>&1
+) || no_node_rc=$?
+[ "$no_node_rc" -ne 0 ] || fail "validate_patch_set unexpectedly succeeded without Node.js"
 
 # 14d. build-runtime.sh rejects below-floor exact npm version before fetching Node
 br_rc=0

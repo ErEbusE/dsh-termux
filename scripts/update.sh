@@ -589,20 +589,22 @@ validate_patch_set() {
   if [ -z "$node_exec" ]; then
     node_exec="$(command -v node 2>/dev/null || true)"
   fi
-  if [ -n "$node_exec" ] && [ -x "$node_exec" ]; then
-    run_glibc_node "$node_exec" --check "$dir/patches/apply.mjs" || {
-      echo "!! syntax error in staged patches/apply.mjs: $dir" >&2
-      return 1
-    }
-    run_glibc_node "$node_exec" --check "$dir/patches/rules.mjs" || {
-      echo "!! syntax error in staged patches/rules.mjs: $dir" >&2
-      return 1
-    }
-    DSH_PATCH_RULES="$dir/patches/rules.mjs" run_glibc_node "$node_exec" "$dir/patches/apply.mjs" check-rules >/dev/null || {
-      echo "!! staged patches/rules.mjs failed check-rules: $dir" >&2
-      return 1
-    }
+  if [ -z "$node_exec" ] || [ ! -x "$node_exec" ]; then
+    echo "!! no working Node.js binary found to validate staged patch set: $dir" >&2
+    return 1
   fi
+  run_glibc_node "$node_exec" --check "$dir/patches/apply.mjs" || {
+    echo "!! syntax error in staged patches/apply.mjs: $dir" >&2
+    return 1
+  }
+  run_glibc_node "$node_exec" --check "$dir/patches/rules.mjs" || {
+    echo "!! syntax error in staged patches/rules.mjs: $dir" >&2
+    return 1
+  }
+  DSH_PATCH_RULES="$dir/patches/rules.mjs" run_glibc_node "$node_exec" "$dir/patches/apply.mjs" check-rules >/dev/null || {
+    echo "!! staged patches/rules.mjs failed check-rules: $dir" >&2
+    return 1
+  }
 }
 
 stage_patch_set() {

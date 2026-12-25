@@ -538,7 +538,8 @@ export const PATCH_RULES = [
           "\treturn null;",
           "}",
           "function formatTermuxEsaArgs(args) {",
-          "\treturn args.map((arg) => arg.replaceAll(\"\\\\\", \"\\\\\\\\\").replaceAll(\",\", \"\\\\,\")).join(\",\");",
+          "\t// termux-am splits --esa on (?<!\\\\), and unescapes \\, -> , only (it does not unescape \\\\).",
+          "\treturn args.map((arg) => arg.replaceAll(\",\", \"\\\\,\")).join(\",\");",
           "}",
           "async function runTermuxCommand(commandPath, commandArgs, workdir, label, signal, run, env, returnToBrowser = false) {",
           "\tconst uid = termuxAndroidUserId(env);",
@@ -784,7 +785,7 @@ export const PATCH_RULES = [
       let out = replaceExact(
         src,
         /import \{([^}]+)\} from "@deepseek-ai\/dsh-native-command";/,
-        (_, names) => `import {${names}, __dshTermuxDesktop } from "@deepseek-ai/dsh-native-command";`,
+        (_, names) => `import {${names.replace(/,\s*$/, "")}, __dshTermuxDesktop } from "@deepseek-ai/dsh-native-command";`,
         1,
         'import { ... } from "@deepseek-ai/dsh-native-command";',
       );
@@ -903,5 +904,15 @@ export const GLOBAL_INVARIANTS = [
     files: ["dsh-api-terminal-controller/lib/index.js"],
     check: (src) => !src.includes("`/tmp/dsh-agent-history-"),
     message: "hardcoded /tmp/dsh-agent-history- remains",
+  },
+  {
+    id: "termux-desktop-shared-export",
+    files: ["dsh-host-open-in-app/lib/index.js"],
+    check: (src, { readTarget }) => {
+      if (!src.includes("__dshTermuxDesktop")) return true;
+      const nc = readTarget("dsh-native-command/lib/index.js");
+      return nc !== null && nc.includes("export const __dshTermuxDesktop");
+    },
+    message: "dsh-host-open-in-app imports __dshTermuxDesktop without matching export in dsh-native-command",
   },
 ];

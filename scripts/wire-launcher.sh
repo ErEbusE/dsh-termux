@@ -83,22 +83,16 @@ RC_DISPLAY="$(dsh_display_path "$RC_FILE")"
 TAG="# dsh-termux"
 if dsh_rc_has_path_guard "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
   ui_ok "Shell PATH" "already configured in $RC_DISPLAY ($TAG)"
+elif [ -f "$RC_FILE" ] && grep -qF "$TAG" "$RC_FILE" 2>/dev/null; then
+  ui_warn "Shell PATH" "existing $TAG block in $RC_DISPLAY points to another path; update manually:"
+  dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail >&2
 else
-  if [ -f "$RC_FILE" ] && grep -qF "$TAG" "$RC_FILE" 2>/dev/null; then
-    path_prompt="Update PATH in $RC_DISPLAY to '$(dsh_display_path "$BIN_DIR")' ($TAG)?"
-  else
-    path_prompt="Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged $TAG)?"
-  fi
-  if ask_yes_no "$path_prompt"; then
+  if ask_yes_no "Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged $TAG)?"; then
     if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
-      if [ "${DSH_PATH_STATUS:-}" = "updated" ]; then
-        ui_ok "Shell PATH" "updated conditional guard in $RC_DISPLAY"
-      else
-        ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
-      fi
+      ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
       dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail
-    elif [ "${DSH_PATH_STATUS:-}" = "conflict" ]; then
-      ui_warn "Shell PATH" "existing $TAG block in $RC_DISPLAY is customized; update manually:"
+    elif [ "${DSH_PATH_STATUS:-}" = "mismatch" ]; then
+      ui_warn "Shell PATH" "existing $TAG block in $RC_DISPLAY points to another path; update manually:"
       dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail >&2
     else
       ui_warn "Shell PATH" "could not write $RC_DISPLAY; add manually:"

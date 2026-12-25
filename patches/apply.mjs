@@ -87,13 +87,17 @@ function checkRules() {
 
 function checkInvariants(workDir, label) {
   const root = pkgRoot(workDir);
+  const readTarget = (rel) => {
+    const p = path.join(root, rel);
+    return fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
+  };
   let ok = true;
   for (const inv of GLOBAL_INVARIANTS) {
     for (const rel of inv.files) {
       const target = path.join(root, rel);
       if (!fs.existsSync(target)) continue;
       const src = fs.readFileSync(target, "utf8");
-      if (!inv.check(src)) {
+      if (!inv.check(src, { readTarget })) {
         console.error(`    !! invariant '${inv.id}' failed on ${rel}: ${inv.message} (${label})`);
         ok = false;
       }

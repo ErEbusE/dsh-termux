@@ -541,7 +541,7 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       return call.args[idx + 1];
     };
 
-    // 1. Default yazi reveal wraps in sh -c return-to-browser script and escapes backslash + comma in filename
+    // 1. Default yazi reveal wraps in sh -c return-to-browser script and preserves backslash while escaping comma for termux-am
     await nc.revealNativePath(`${termuxHome}/proj/a\\,b.md`, signal, tuiInternals);
     {
       const call = calls.pop();
@@ -555,7 +555,8 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
       assert.match(parts[1], /--activity-reorder-to-front --activity-single-top/);
       assert.ok(!parts[1].includes(","), "return wrapper script must not contain commas");
       execFileSync("sh", ["-n", "-c", parts[1]], { stdio: "pipe" });
-      assert.deepEqual(parts.slice(2), ["_", "0", "-", mockYazi, `${termuxHome}/proj/a\\\\\\,b.md`]);
+      assert.deepEqual(parts.slice(2), ["_", "0", "-", mockYazi, `${termuxHome}/proj/a\\\\,b.md`]);
+      assert.equal(parts.at(-1).replaceAll("\\,", ","), `${termuxHome}/proj/a\\,b.md`);
     }
 
     // 2. xplr + explicit DSH_TERMUX_RETURN_BROWSER package

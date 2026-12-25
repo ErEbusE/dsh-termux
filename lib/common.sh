@@ -1331,69 +1331,16 @@ dsh_rc_has_path_guard() {
   ' "$rc_file"
 }
 
-# _dsh_replace_path_guard <rc_file> <shell_kind> <bin_dir> <tag>
-# Replaces a single standard "# dsh-termux" guard block in-place via sibling
-# temp file + atomic mv. Returns 1 if no standard guard block is recognized.
-_dsh_replace_path_guard() {
-  local rc_file="$1" shell_kind="$2" bin_dir="$3" tag="$4"
-  local rc_dir tmp_file replacement mode replaced_rc=0
-  rc_dir="$(dirname "$rc_file")"
-  tmp_file="$(mktemp "$rc_dir/.dsh-rc.XXXXXXXX")" || return 1
-  replacement="$(dsh_render_path_snippet "$shell_kind" "$bin_dir" "$tag")"
-  awk -v tag="$tag" -v repl="$replacement" '
-    { lines[++count] = $0 }
-    END {
-      replaced = 0
-      for (i = 1; i <= count; i++) {
-        if (!replaced && lines[i] == tag) {
-          if (i + 3 <= count &&
-              lines[i+1] == "case \":$PATH:\" in" &&
-              index(lines[i+2], "  *\":") == 1 &&
-              lines[i+3] ~ /^[[:space:]]*\*\) export PATH="/ &&
-              i + 4 <= count &&
-              lines[i+4] == "esac") {
-            print repl
-            i += 4
-            replaced = 1
-            continue
-          }
-          if (i + 3 <= count &&
-              index(lines[i+1], "if not contains -- \"") == 1 &&
-              index(lines[i+2], "  set -gx PATH \"") == 1 &&
-              lines[i+3] == "end") {
-            print repl
-            i += 3
-            replaced = 1
-            continue
-          }
-        }
-        print lines[i]
-      }
-      exit(replaced ? 0 : 1)
-    }
-  ' "$rc_file" > "$tmp_file" || replaced_rc=$?
-  if [ "$replaced_rc" -ne 0 ]; then
-    rm -f "$tmp_file"
-    return 1
-  fi
-  mode="$(stat -c '%a' "$rc_file" 2>/dev/null || stat -f '%Lp' "$rc_file" 2>/dev/null || true)"
-  [ -n "$mode" ] && chmod "$mode" "$tmp_file" 2>/dev/null || true
-  if ! mv -f "$tmp_file" "$rc_file"; then
-    rm -f "$tmp_file"
-    return 1
-  fi
-  return 0
-}
-
 # dsh_ensure_path_in_rc <bin_dir> [rc_file] [shell_kind]
-# Appends or updates the tagged conditional PATH guard in the detected/given
-# shell RC. Deliberately writes the guard regardless of whether <bin_dir> is
-# currently on $PATH at install time. When an existing "# dsh-termux" block
-# points at a different bin_dir, replaces it in-place (preserving surrounding
-# lines) or reports "conflict" if the block was manually customized.
-# Sets DSH_PATH_STATUS (added | updated | exists | conflict | unwritable),
-# DSH_PATH_RC_FILE, and DSH_PATH_SHELL_KIND. Returns 0 on added/updated/exists,
-# 1 on conflict/unwritable.
+# Appends the tagged conditional PATH guard to the detected/given shell RC.
+# Deliberately writes the guard regardless of whether <bin_dir> is currently on
+# $PATH at install time. When an existing "# dsh-termux" block already matches
+# <bin_dir>, returns 0 with DSH_PATH_STATUS="exists". When it points at another
+# path, leaves the file untouched (avoiding destructive rewrites of symlinked
+# dotfiles) and returns 1 with DSH_PATH_STATUS="mismatch".
+# Sets DSH_PATH_STATUS (added | exists | mismatch | unwritable),
+# DSH_PATH_RC_FILE, and DSH_PATH_SHELL_KIND. Returns 0 on added/exists,
+# 1 on mismatch/unwritable.
 dsh_ensure_path_in_rc() {
   local bin_dir="$1" rc_file="${2:-}" shell_kind="${3:-}"
   local tag="# dsh-termux"
@@ -1415,6 +1362,12 @@ dsh_ensure_path_in_rc() {
     return 0
   fi
 
+  if [ -f "$rc_file" ] && grep -qF "$tag" "$rc_file" 2>/dev/null; then
+    # shellcheck disable=SC2034
+    DSH_PATH_STATUS="mismatch"
+    return 1
+  fi
+
   local rc_dir
   rc_dir="$(dirname "$rc_file")"
   if ! mkdir -p "$rc_dir" 2>/dev/null; then
@@ -1429,17 +1382,6 @@ dsh_ensure_path_in_rc() {
   fi
   if [ ! -w "$rc_file" ]; then
     DSH_PATH_STATUS="unwritable"
-    return 1
-  fi
-
-  if grep -qF "$tag" "$rc_file" 2>/dev/null; then
-    if _dsh_replace_path_guard "$rc_file" "$shell_kind" "$bin_dir" "$tag"; then
-      # shellcheck disable=SC2034
-      DSH_PATH_STATUS="updated"
-      return 0
-    fi
-    # shellcheck disable=SC2034
-    DSH_PATH_STATUS="conflict"
     return 1
   fi
 
