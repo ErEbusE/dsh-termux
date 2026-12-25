@@ -570,6 +570,35 @@ before_rc_cksum="$(cksum < "$P_HOME/.bashrc")"
 after_rc_cksum="$(cksum < "$P_HOME/.bashrc")"
 [ "$before_rc_cksum" = "$after_rc_cksum" ] || fail "second dsh_ensure_path_in_rc modified .bashrc"
 
+# Changing bin_dir updates existing # dsh-termux block in-place (keeps surrounding lines & single tag)
+P_BIN_NEW="$P_HOME/.local/custom-bin"
+mkdir -p "$P_BIN_NEW"
+printf '# before-sentinel\n' > "$P_HOME/.bashrc.tmp"
+cat "$P_HOME/.bashrc" >> "$P_HOME/.bashrc.tmp"
+printf '# after-sentinel\n' >> "$P_HOME/.bashrc.tmp"
+mv "$P_HOME/.bashrc.tmp" "$P_HOME/.bashrc"
+(
+  export HOME="$P_HOME"
+  export DSH_SHELL="/usr/bin/bash"
+  dsh_ensure_path_in_rc "$P_BIN_NEW"
+  [ "${DSH_PATH_STATUS:-}" = "updated" ] || fail "expected updated on bin_dir change, got '${DSH_PATH_STATUS:-}'"
+)
+[ "$(grep -cF '# dsh-termux' "$P_HOME/.bashrc")" = "1" ] || fail "updating PATH guard duplicated # dsh-termux"
+grep -qF '# before-sentinel' "$P_HOME/.bashrc" || fail "updating PATH guard lost leading content"
+grep -qF '# after-sentinel' "$P_HOME/.bashrc" || fail "updating PATH guard lost trailing content"
+# shellcheck disable=SC2016
+grep -qF '*":$HOME/.local/custom-bin:"*)' "$P_HOME/.bashrc" || fail "updating PATH guard did not write new bin_dir"
+if grep -qF '$HOME/.local/bin:' "$P_HOME/.bashrc"; then
+  fail "updating PATH guard left old bin_dir behind"
+fi
+
+# validate_abs_path rejects whitespace and shell metacharacters
+for bad_p in "rel/path" "/has space" '/has$var' '/has`cmd`' '/has"quote' '/has\slash'; do
+  if validate_abs_path "$bad_p" >/dev/null 2>&1; then
+    fail "validate_abs_path unexpectedly accepted '$bad_p'"
+  fi
+done
+
 # Multi-shell detection: zsh (with ZDOTDIR), fish (with XDG_CONFIG_HOME), sh
 P_ZDOT="$TMP/path-zdot"
 P_XDG="$TMP/path-xdg"
@@ -596,6 +625,17 @@ grep -qF 'case ":$PATH:" in' "$P_ZDOT/.zshrc" || fail ".zshrc missing POSIX case
 # shellcheck disable=SC2016
 grep -qF 'if not contains -- "$HOME/.local/bin" $PATH' "$P_XDG/fish/config.fish" \
   || fail "config.fish missing contains guard"
+(
+  export HOME="$P_HOME"
+  export XDG_CONFIG_HOME="$P_XDG"
+  export DSH_SHELL="/usr/bin/fish"
+  dsh_ensure_path_in_rc "$P_BIN_NEW"
+  [ "${DSH_PATH_STATUS:-}" = "updated" ] || fail "fish expected updated on bin_dir change, got '${DSH_PATH_STATUS:-}'"
+)
+[ "$(grep -cF '# dsh-termux' "$P_XDG/fish/config.fish")" = "1" ] || fail "fish PATH update duplicated # dsh-termux"
+# shellcheck disable=SC2016
+grep -qF 'if not contains -- "$HOME/.local/custom-bin" $PATH' "$P_XDG/fish/config.fish" \
+  || fail "fish config.fish did not update to new bin_dir"
 
 (
   export HOME="$P_HOME"
@@ -678,6 +718,87 @@ tag_count="$(grep -cF '# dsh-termux' "$M_HOME/.bashrc")"
 PATH="$M_TOOLS:$PATH" HOME="$M_HOME2" TMPDIR="$TMP" DSH_SHELL="/usr/bin/bash" GLIBC_PREFIX="$M_GLIBC" \
   bash "$REPO/packaging/install.sh" -p "$M_TAR" --prefix "$TMP/mock-prefix2" --bin "$M_HOME2/.local/bin" --no-modify-path < /dev/null >/dev/null
 [ ! -e "$M_HOME2/.bashrc" ] || fail "--no-modify-path unexpectedly created .bashrc"
+
+# Exported Termux $PREFIX must NOT be clobbered, and trailing slash on --prefix works
+M_PREFIX_CANARY="$TMP/prefix-canary.txt"
+M_STAGE_PFX="$TMP/mock-stage-pfx"
+cp -R "$M_STAGE" "$M_STAGE_PFX"
+cat > "$M_STAGE_PFX/node/bin/node" <<MOCKNODEPFX
+#!/bin/sh
+if [ "\${1:-}" = "--version" ]; then
+  echo "v24.99.0"
+else
+  printf '%s' "\${PREFIX:-}" > "$M_PREFIX_CANARY"
+  echo "0.3.0-test"
+fi
+MOCKNODEPFX
+chmod +x "$M_STAGE_PFX/node/bin/node"
+M_TAR_PFX="$TMP/mock-runtime-pfx.tar.gz"
+tar -czf "$M_TAR_PFX" -C "$M_STAGE_PFX" lib node app scripts VERSION
+PATH="$M_TOOLS:$PATH" PREFIX="/fake/termux/usr" HOME="$M_HOME2" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  bash "$REPO/packaging/install.sh" -y -p "$M_TAR_PFX" --prefix "$TMP/mock-prefix-slash/" --bin "$M_HOME2/.local/bin/" --no-modify-path < /dev/null >/dev/null
+[ "$(cat "$M_PREFIX_CANARY")" = "/fake/termux/usr" ] \
+  || fail "install.sh clobbered exported PREFIX (got '$(cat "$M_PREFIX_CANARY")')"
+
+# Reject invalid --prefix and --bin paths
+bad_path_cases=(
+  "--prefix" "rel/dir"
+  "--bin" "rel/bin"
+  "--prefix" "/"
+  "--prefix" "/bad space"
+  "--prefix" '/bad$var'
+  "--bin" '/bad"quote'
+)
+for (( i = 0; i < ${#bad_path_cases[@]}; i += 2 )); do
+  opt_flag="${bad_path_cases[i]}"
+  opt_val="${bad_path_cases[i + 1]}"
+  bad_rc=0
+  PATH="$M_TOOLS:$PATH" HOME="$M_HOME2" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+    bash "$REPO/packaging/install.sh" -y -p "$M_TAR" "$opt_flag" "$opt_val" --no-modify-path < /dev/null >/dev/null 2>&1 || bad_rc=$?
+  [ "$bad_rc" = "2" ] || fail "install.sh $opt_flag $opt_val expected rc=2, got $bad_rc"
+done
+
+# Interactive decline MUST NOT source/execute lib/common.sh from tarball
+M_SRC_CANARY="$TMP/tarball-sourced-canary"
+M_STAGE_EVIL="$TMP/mock-stage-evil"
+cp -R "$M_STAGE" "$M_STAGE_EVIL"
+printf '\n: > "%s"\n' "$M_SRC_CANARY" >> "$M_STAGE_EVIL/lib/common.sh"
+M_TAR_EVIL="$TMP/mock-runtime-evil.tar.gz"
+tar -czf "$M_TAR_EVIL" -C "$M_STAGE_EVIL" lib node app scripts VERSION
+python3 - "$REPO/packaging/install.sh" "$M_TAR_EVIL" "$TMP/mock-evil-dst" "$M_HOME2/.local/bin" "$M_TOOLS:$PATH" "$M_GLIBC" "$TMP" <<'PY' || fail "install.sh decline-before-source check failed"
+import os, pty, select, subprocess, sys, time
+
+inst, tar, dst, bdir, path_env, glibc, tmpdir = sys.argv[1:]
+m, s = pty.openpty()
+env = os.environ.copy()
+env.update({"PATH": path_env, "GLIBC_PREFIX": glibc, "TMPDIR": tmpdir, "HOME": os.path.dirname(bdir)})
+p = subprocess.Popen(["bash", inst, "-p", tar, "--prefix", dst, "--bin", bdir, "--no-modify-path"],
+                     stdin=s, stdout=s, stderr=s, env=env)
+os.close(s)
+sent = False
+buf = b""
+deadline = time.time() + 15
+while time.time() < deadline:
+    r, _, _ = select.select([m], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(m, 4096)
+        except OSError:
+            break
+        if not chunk:
+            break
+        buf += chunk
+        if not sent and b"[Y/n]" in buf:
+            os.write(m, b"n\n")
+            sent = True
+    if p.poll() is not None:
+        break
+os.close(m)
+rc = p.wait(timeout=5)
+assert sent, f"never saw confirmation prompt: {buf.decode('utf-8', 'replace')}"
+assert rc != 0, f"expected non-zero exit on decline, got {rc}"
+PY
+[ ! -e "$M_SRC_CANARY" ] || fail "install.sh executed tarball lib/common.sh BEFORE user confirmed!"
 
 # Pre-refactor backward compatibility: legacy tarball without ui_* / dsh_display_path / dsh_ensure_path_in_rc
 M_STAGE_LEGACY="$TMP/mock-stage-legacy"

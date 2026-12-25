@@ -303,11 +303,16 @@ ask_input() {
 
 # --- Validators -----------------------------------------------------------
 
-# Absolute path, no spaces, no leading '~'.
+# Absolute path, no whitespace or shell/wrapper metacharacters.
 validate_abs_path() {
   local p="$1"
   [[ "$p" =~ ^/ ]] || { echo "   (must be an absolute path starting with /)"; return 1; }
-  [[ "$p" != *" "* ]] || { echo "   (must not contain spaces — npm and the ELF loader path dislike them)"; return 1; }
+  [[ ! "$p" =~ [[:space:]] ]] || { echo "   (must not contain whitespace — npm and the ELF loader path dislike it)"; return 1; }
+  case "$p" in
+    *'$'*|*'`'*|*'"'*|*'\'*)
+      echo "   (must not contain shell metacharacters: \$ \` \" \\)"
+      return 1 ;;
+  esac
   return 0
 }
 
@@ -820,7 +825,9 @@ unset LD_PRELOAD
 # Keep Termux's bionic bin dir ahead of glibc/bin so userland tools like `date`
 # and `bash` use Android's tzdata/system integration; glibc binaries (node,
 # dsoffice) find glibc libs directly via their patched ELF interpreter.
-export PATH="$PATH:/data/data/com.termux/files/usr/glibc/bin"
+DSH_WRAPPER_HEAD
+  printf 'export PATH="$PATH:%s/bin"\n' "$(glibc_prefix)" >> "$wrapper"
+  cat >> "$wrapper" << 'DSH_WRAPPER_TZ'
 
 # Propagate Android's system timezone into $TZ when unset: glibc Node.js does
 # not read Android's persist.sys.timezone property on its own, so without $TZ
@@ -838,7 +845,7 @@ fi
 # and `dsh web` never reaches a browser. $BROWSER is the hook xdg-open consults
 # first, and dsh's native path opener reads it directly; point both at the
 # Android-intent opener beside this wrapper. An inherited $BROWSER always wins.
-DSH_WRAPPER_HEAD
+DSH_WRAPPER_TZ
   if [ -n "${DSH_WRAPPER_DSH_HOME:-}" ]; then
     printf 'export DSH_HOME="%s"\n' "$DSH_WRAPPER_DSH_HOME" >> "$wrapper"
   fi
@@ -1276,12 +1283,104 @@ dsh_render_path_snippet() {
   fi
 }
 
+# dsh_rc_has_path_guard <bin_dir> <rc_file> <shell_kind>
+# Returns 0 iff <rc_file> contains a standard "# dsh-termux" guard referencing
+# the formatted <bin_dir> expression.
+dsh_rc_has_path_guard() {
+  local bin_dir="$1" rc_file="$2" shell_kind="$3"
+  local tag="# dsh-termux" path_expr expected
+  [ -f "$rc_file" ] || return 1
+  path_expr="$(dsh_format_path_expr "$bin_dir")"
+  if [ "$shell_kind" = "fish" ]; then
+    expected="if not contains -- \"${path_expr}\" \$PATH"
+  else
+    expected="  *\":${path_expr}:\"*) ;;"
+  fi
+  awk -v tag="$tag" -v want="$expected" -v kind="$shell_kind" '
+    $0 == tag { in_blk = 1; n = 0; next }
+    in_blk {
+      n++
+      if (n == 1) {
+        if (kind == "fish") {
+          if ($0 == want) { found = 1; exit 0 }
+          in_blk = 0
+        } else if ($0 != "case \":$PATH:\" in") {
+          in_blk = 0
+        }
+      } else if (n == 2 && kind != "fish") {
+        if ($0 == want) { found = 1; exit 0 }
+        in_blk = 0
+      } else {
+        in_blk = 0
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$rc_file"
+}
+
+# _dsh_replace_path_guard <rc_file> <shell_kind> <bin_dir> <tag>
+# Replaces a single standard "# dsh-termux" guard block in-place via sibling
+# temp file + atomic mv. Returns 1 if no standard guard block is recognized.
+_dsh_replace_path_guard() {
+  local rc_file="$1" shell_kind="$2" bin_dir="$3" tag="$4"
+  local rc_dir tmp_file replacement mode replaced_rc=0
+  rc_dir="$(dirname "$rc_file")"
+  tmp_file="$(mktemp "$rc_dir/.dsh-rc.XXXXXXXX")" || return 1
+  replacement="$(dsh_render_path_snippet "$shell_kind" "$bin_dir" "$tag")"
+  awk -v tag="$tag" -v repl="$replacement" '
+    { lines[++count] = $0 }
+    END {
+      replaced = 0
+      for (i = 1; i <= count; i++) {
+        if (!replaced && lines[i] == tag) {
+          if (i + 3 <= count &&
+              lines[i+1] == "case \":$PATH:\" in" &&
+              index(lines[i+2], "  *\":") == 1 &&
+              lines[i+3] ~ /^[[:space:]]*\*\) export PATH="/ &&
+              i + 4 <= count &&
+              lines[i+4] == "esac") {
+            print repl
+            i += 4
+            replaced = 1
+            continue
+          }
+          if (i + 3 <= count &&
+              index(lines[i+1], "if not contains -- \"") == 1 &&
+              index(lines[i+2], "  set -gx PATH \"") == 1 &&
+              lines[i+3] == "end") {
+            print repl
+            i += 3
+            replaced = 1
+            continue
+          }
+        }
+        print lines[i]
+      }
+      exit(replaced ? 0 : 1)
+    }
+  ' "$rc_file" > "$tmp_file" || replaced_rc=$?
+  if [ "$replaced_rc" -ne 0 ]; then
+    rm -f "$tmp_file"
+    return 1
+  fi
+  mode="$(stat -c '%a' "$rc_file" 2>/dev/null || stat -f '%Lp' "$rc_file" 2>/dev/null || true)"
+  [ -n "$mode" ] && chmod "$mode" "$tmp_file" 2>/dev/null || true
+  if ! mv -f "$tmp_file" "$rc_file"; then
+    rm -f "$tmp_file"
+    return 1
+  fi
+  return 0
+}
+
 # dsh_ensure_path_in_rc <bin_dir> [rc_file] [shell_kind]
-# Appends the tagged conditional PATH guard to the detected/given shell RC.
-# Deliberately writes the guard regardless of whether <bin_dir> is currently on
-# $PATH at install time; idempotency is guarded by the "# dsh-termux" tag.
-# Sets DSH_PATH_STATUS (added | exists | unwritable), DSH_PATH_RC_FILE, and
-# DSH_PATH_SHELL_KIND. Returns 0 on added/exists, 1 on unwritable.
+# Appends or updates the tagged conditional PATH guard in the detected/given
+# shell RC. Deliberately writes the guard regardless of whether <bin_dir> is
+# currently on $PATH at install time. When an existing "# dsh-termux" block
+# points at a different bin_dir, replaces it in-place (preserving surrounding
+# lines) or reports "conflict" if the block was manually customized.
+# Sets DSH_PATH_STATUS (added | updated | exists | conflict | unwritable),
+# DSH_PATH_RC_FILE, and DSH_PATH_SHELL_KIND. Returns 0 on added/updated/exists,
+# 1 on conflict/unwritable.
 dsh_ensure_path_in_rc() {
   local bin_dir="$1" rc_file="${2:-}" shell_kind="${3:-}"
   local tag="# dsh-termux"
@@ -1298,7 +1397,7 @@ dsh_ensure_path_in_rc() {
   # shellcheck disable=SC2034
   DSH_PATH_STATUS=""
 
-  if [ -f "$rc_file" ] && grep -qF "$tag" "$rc_file" 2>/dev/null; then
+  if dsh_rc_has_path_guard "$bin_dir" "$rc_file" "$shell_kind"; then
     DSH_PATH_STATUS="exists"
     return 0
   fi
@@ -1317,6 +1416,17 @@ dsh_ensure_path_in_rc() {
   fi
   if [ ! -w "$rc_file" ]; then
     DSH_PATH_STATUS="unwritable"
+    return 1
+  fi
+
+  if grep -qF "$tag" "$rc_file" 2>/dev/null; then
+    if _dsh_replace_path_guard "$rc_file" "$shell_kind" "$bin_dir" "$tag"; then
+      # shellcheck disable=SC2034
+      DSH_PATH_STATUS="updated"
+      return 0
+    fi
+    # shellcheck disable=SC2034
+    DSH_PATH_STATUS="conflict"
     return 1
   fi
 

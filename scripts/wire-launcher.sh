@@ -19,9 +19,12 @@ BASE_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 source "$BASE_DIR/lib/common.sh"
 
 RUNTIME_DIR="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
-NODE_BIN="$RUNTIME_DIR/node/bin/node"
+while [ "${#RUNTIME_DIR}" -gt 1 ] && [[ "$RUNTIME_DIR" == */ ]]; do RUNTIME_DIR="${RUNTIME_DIR%/}"; done
 APP_DIR="${DSH_APP_DIR:-$RUNTIME_DIR/app}"
+while [ "${#APP_DIR}" -gt 1 ] && [[ "$APP_DIR" == */ ]]; do APP_DIR="${APP_DIR%/}"; done
+NODE_BIN="$RUNTIME_DIR/node/bin/node"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
+while [ "${#BIN_DIR}" -gt 1 ] && [[ "$BIN_DIR" == */ ]]; do BIN_DIR="${BIN_DIR%/}"; done
 
 ui_stage_header "Launcher"
 
@@ -78,13 +81,25 @@ ui_ok "Symlink" "$(dsh_display_path "$LINK") -> $(dsh_display_path "$WRAPPER")"
 IFS=$'\t' read -r SHELL_KIND RC_FILE < <(dsh_detect_shell_rc)
 RC_DISPLAY="$(dsh_display_path "$RC_FILE")"
 TAG="# dsh-termux"
-if [ -f "$RC_FILE" ] && grep -qF "$TAG" "$RC_FILE" 2>/dev/null; then
+if dsh_rc_has_path_guard "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
   ui_ok "Shell PATH" "already configured in $RC_DISPLAY ($TAG)"
 else
-  if ask_yes_no "Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged $TAG)?"; then
+  if [ -f "$RC_FILE" ] && grep -qF "$TAG" "$RC_FILE" 2>/dev/null; then
+    path_prompt="Update PATH in $RC_DISPLAY to '$(dsh_display_path "$BIN_DIR")' ($TAG)?"
+  else
+    path_prompt="Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged $TAG)?"
+  fi
+  if ask_yes_no "$path_prompt"; then
     if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
-      ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
+      if [ "${DSH_PATH_STATUS:-}" = "updated" ]; then
+        ui_ok "Shell PATH" "updated conditional guard in $RC_DISPLAY"
+      else
+        ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
+      fi
       dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail
+    elif [ "${DSH_PATH_STATUS:-}" = "conflict" ]; then
+      ui_warn "Shell PATH" "existing $TAG block in $RC_DISPLAY is customized; update manually:"
+      dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail >&2
     else
       ui_warn "Shell PATH" "could not write $RC_DISPLAY; add manually:"
       dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" "$TAG" | ui_rail >&2

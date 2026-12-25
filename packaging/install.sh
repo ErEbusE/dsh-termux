@@ -10,7 +10,7 @@ RELEASE="${DSH_RELEASE:-latest}"
 DSH_ASSUME_YES=0
 NO_MODIFY_PATH="${DSH_NO_MODIFY_PATH:-0}"
 PKG=""
-PREFIX="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
+INSTALL_PREFIX="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
 PIPE_MODE=0
 
@@ -342,7 +342,7 @@ while [ $# -gt 0 ]; do
       PKG="$2"; shift ;;
     --prefix)
       [ $# -ge 2 ] || { ui_err "Usage" "--prefix requires a directory"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
-      PREFIX="$2"; shift ;;
+      INSTALL_PREFIX="$2"; shift ;;
     --bin)
       [ $# -ge 2 ] || { ui_err "Usage" "--bin requires a directory"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       BIN_DIR="$2"; shift ;;
@@ -362,6 +362,69 @@ if [ ! -t 0 ] && [ "$DSH_ASSUME_YES" != "1" ]; then
   DSH_ASSUME_YES=1
   PIPE_MODE=1
 fi
+
+# Normalize trailing slashes and validate paths before touching disk or sourcing anything.
+strip_trailing_slashes() {
+  local p="$1"
+  while [ "${#p}" -gt 1 ] && [[ "$p" == */ ]]; do
+    p="${p%/}"
+  done
+  printf '%s' "$p"
+}
+
+validate_install_path() {
+  local label="$1" p="$2" reject_root="${3:-0}"
+  if [ -z "$p" ] || [[ ! "$p" =~ ^/ ]]; then
+    ui_err "Usage" "$label must be an absolute path starting with '/': '$p'"
+    exit 2
+  fi
+  if [ "$reject_root" = "1" ] && [ "$p" = "/" ]; then
+    ui_err "Usage" "$label cannot be '/'"
+    exit 2
+  fi
+  if [[ "$p" =~ [[:space:]] ]]; then
+    ui_err "Usage" "$label must not contain whitespace: '$p'"
+    exit 2
+  fi
+  case "$p" in
+    *'$'*|*'`'*|*'"'*|*'\'*)
+      ui_err "Usage" "$label must not contain shell metacharacters (\$ \` \" \\): '$p'"
+      exit 2 ;;
+  esac
+}
+
+INSTALL_PREFIX="$(strip_trailing_slashes "$INSTALL_PREFIX")"
+BIN_DIR="$(strip_trailing_slashes "$BIN_DIR")"
+validate_install_path "--prefix" "$INSTALL_PREFIX" 1
+validate_install_path "--bin" "$BIN_DIR" 0
+
+# Standalone confirmation prompt used BEFORE extracting/sourcing lib/common.sh.
+install_confirm() {
+  local prompt="$1" default="${2:-yes}" ans hint="Y/n"
+  if [ "${DSH_ASSUME_YES:-0}" = "1" ]; then
+    printf '  %s·%s  %s%-11s%s %s%s%s\n' \
+      "$DS_BLUE_300" "$NC" "$DS_MUTED" "Auto-yes" "$NC" \
+      "$DS_MUTED" "$prompt" "$NC"
+    [ "$default" = "yes" ]
+    return $?
+  fi
+  [ "$default" = "yes" ] || hint="y/N"
+  while :; do
+    printf '  %s?%s  %s%s%s %s[%s]:%s ' \
+      "$DS_BLUE_450" "$NC" "$DS_TEXT" "$prompt" "$NC" \
+      "$DS_MUTED" "$hint" "$NC"
+    if ! read -r ans; then
+      ui_err "Input" "Unexpected EOF while waiting for confirmation (pass -y for non-interactive mode)."
+      return 1
+    fi
+    case "${ans,,}" in
+      "" ) [ "$default" = "yes" ]; return $? ;;
+      y|yes ) return 0 ;;
+      n|no ) return 1 ;;
+      * ) ui_warn "Input" "Please answer y or n." ;;
+    esac
+  done
+}
 
 # --- Unified temp workspace & cursor cleanup ---------------------------------
 WORK_DIR=""
@@ -601,12 +664,12 @@ if [ "$PIPE_MODE" = "1" ]; then
   ui_info "Mode" "pipe install (auto-accept enabled)"
 fi
 
-if [ -f "$PREFIX/VERSION" ]; then
-  INSTALLED_PROJ_VER="$(tr -d '[:space:]' < "$PREFIX/VERSION" 2>/dev/null || true)"
+if [ -f "$INSTALL_PREFIX/VERSION" ]; then
+  INSTALLED_PROJ_VER="$(tr -d '[:space:]' < "$INSTALL_PREFIX/VERSION" 2>/dev/null || true)"
   INSTALLED_DSH_VER=""
-  if [ -f "$PREFIX/app/node_modules/@deepseek-ai/dsh/package.json" ]; then
+  if [ -f "$INSTALL_PREFIX/app/node_modules/@deepseek-ai/dsh/package.json" ]; then
     INSTALLED_DSH_VER="$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' \
-      "$PREFIX/app/node_modules/@deepseek-ai/dsh/package.json" 2>/dev/null | head -n 1 || true)"
+      "$INSTALL_PREFIX/app/node_modules/@deepseek-ai/dsh/package.json" 2>/dev/null | head -n 1 || true)"
   fi
   if [ -n "$INSTALLED_PROJ_VER" ]; then
     ui_info "Installed" "v${INSTALLED_PROJ_VER}${INSTALLED_DSH_VER:+ (dsh ${INSTALLED_DSH_VER})}"
@@ -614,9 +677,9 @@ if [ -f "$PREFIX/VERSION" ]; then
 fi
 
 if [ -n "$PKG" ]; then
-  ui_info "Target" "local tarball -> $(dsh_display_path "$PREFIX")"
+  ui_info "Target" "local tarball -> $(dsh_display_path "$INSTALL_PREFIX")"
 else
-  ui_info "Target" "$RELEASE -> $(dsh_display_path "$PREFIX")"
+  ui_info "Target" "$RELEASE -> $(dsh_display_path "$INSTALL_PREFIX")"
 fi
 ui_info "Bin dir" "$(dsh_display_path "$BIN_DIR")"
 
@@ -679,7 +742,7 @@ if [ ! -f "$PKG" ]; then
 fi
 PKG="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
 
-# --- Validate tarball before touching $PREFIX --------------------------------
+# --- Validate tarball before touching $INSTALL_PREFIX ------------------------
 TAR_LIST="$WORK_DIR/tar.list"
 if ! tar -tzf "$PKG" > "$TAR_LIST" 2>"$WORK_DIR/tar.err"; then
   ui_err "Tarball" "Invalid or corrupted runtime tarball: $(dsh_display_path "$PKG")"
@@ -693,21 +756,22 @@ for req in "lib/common.sh" "node/bin/node" "app/node_modules/@deepseek-ai/dsh/li
   fi
 done
 
-# --- Extract shared helpers into temp dir (do not touch $PREFIX yet) ---------
+# Confirm BEFORE extracting or sourcing any code from the tarball.
+if ! install_confirm "Install dsh-termux into $(dsh_display_path "$INSTALL_PREFIX")?"; then
+  ui_info "Status" "Aborted by user."
+  exit 1
+fi
+
+# --- Extract shared helpers into temp dir (do not touch $INSTALL_PREFIX yet) -
 mkdir -p "$WORK_DIR/lib"
 tar -xzf "$PKG" -C "$WORK_DIR" lib/common.sh
 # shellcheck source=../lib/common.sh
 source "$WORK_DIR/lib/common.sh"
 
-if ! ask_yes_no "Install dsh-termux into $(dsh_display_path "$PREFIX")?"; then
-  ui_info "Status" "Aborted by user."
-  exit 1
-fi
-
-PREFIX_PARENT="$(dirname "$PREFIX")"
+PREFIX_PARENT="$(dirname "$INSTALL_PREFIX")"
 mkdir -p "$PREFIX_PARENT"
-STAGED_PREFIX="${PREFIX}.new.$$"
-BACKUP_PREFIX="${PREFIX}.old.$$"
+STAGED_PREFIX="${INSTALL_PREFIX}.new.$$"
+BACKUP_PREFIX="${INSTALL_PREFIX}.old.$$"
 rm -rf "$STAGED_PREFIX" "$BACKUP_PREFIX"
 mkdir -p "$STAGED_PREFIX"
 
@@ -734,7 +798,7 @@ if [ ! -f "$STAGED_DSH_BIN" ]; then
   exit 1
 fi
 
-# --- Configure direct-exec ELF interpreters before swapping into $PREFIX -----
+# --- Configure direct-exec ELF interpreters before swapping into $INSTALL_PREFIX
 ui_step "Runtime" "Configuring glibc direct-exec & launcher..."
 if ! configure_glibc_node "$STAGED_NODE_BIN" >"$WORK_DIR/runtime.log" 2>&1; then
   rm -rf "$STAGED_PREFIX"
@@ -749,33 +813,33 @@ if ! configure_glibc_app_binaries "$STAGED_APP_DIR" >"$WORK_DIR/app-elf.log" 2>&
   exit 1
 fi
 
-if [ -e "$PREFIX" ] || [ -L "$PREFIX" ]; then
-  if ! mv "$PREFIX" "$BACKUP_PREFIX"; then
+if [ -e "$INSTALL_PREFIX" ] || [ -L "$INSTALL_PREFIX" ]; then
+  if ! mv "$INSTALL_PREFIX" "$BACKUP_PREFIX"; then
     rm -rf "$STAGED_PREFIX"
-    ui_err "Install" "Failed to back up existing $(dsh_display_path "$PREFIX")."
+    ui_err "Install" "Failed to back up existing $(dsh_display_path "$INSTALL_PREFIX")."
     exit 1
   fi
 fi
-if ! mv "$STAGED_PREFIX" "$PREFIX"; then
+if ! mv "$STAGED_PREFIX" "$INSTALL_PREFIX"; then
   if [ -e "$BACKUP_PREFIX" ] || [ -L "$BACKUP_PREFIX" ]; then
-    mv "$BACKUP_PREFIX" "$PREFIX" 2>/dev/null || true
+    mv "$BACKUP_PREFIX" "$INSTALL_PREFIX" 2>/dev/null || true
   fi
   rm -rf "$STAGED_PREFIX"
-  ui_err "Install" "Failed to swap runtime into $(dsh_display_path "$PREFIX") (rolled back)."
+  ui_err "Install" "Failed to swap runtime into $(dsh_display_path "$INSTALL_PREFIX") (rolled back)."
   exit 1
 fi
 rm -rf "$BACKUP_PREFIX"
 
-NODE_BIN="$PREFIX/node/bin/node"
-APP_DIR="$PREFIX/app"
+NODE_BIN="$INSTALL_PREFIX/node/bin/node"
+APP_DIR="$INSTALL_PREFIX/app"
 DSH_BIN="$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
 # Re-source the newly installed common.sh so wrapper emission uses the bundled copy.
 # shellcheck source=../lib/common.sh
-source "$PREFIX/lib/common.sh"
+source "$INSTALL_PREFIX/lib/common.sh"
 
-WRAPPER="$PREFIX/bin/dsh"
-write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$PREFIX/scripts/update.sh" "$BIN_DIR"
+WRAPPER="$INSTALL_PREFIX/bin/dsh"
+write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$INSTALL_PREFIX/scripts/update.sh" "$BIN_DIR"
 ui_ok "Launcher" "$(dsh_display_path "$WRAPPER") (+ dsh-open)"
 
 # --- Symlink -----------------------------------------------------------------
@@ -809,22 +873,37 @@ if [ "$NO_MODIFY_PATH" = "1" ]; then
 elif declare -F dsh_ensure_path_in_rc >/dev/null 2>&1; then
   IFS=$'\t' read -r SHELL_KIND RC_FILE < <(dsh_detect_shell_rc)
   RC_DISPLAY="$(dsh_display_path "$RC_FILE")"
-  if [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
+  if declare -F dsh_rc_has_path_guard >/dev/null 2>&1 && dsh_rc_has_path_guard "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
     ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
-  elif ask_yes_no "Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged # dsh-termux)?"; then
-    if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
-      if [ "${DSH_PATH_STATUS:-}" = "added" ]; then
-        PATH_ADDED=1
-        ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
+  elif ! declare -F dsh_rc_has_path_guard >/dev/null 2>&1 && [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
+    ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
+  else
+    if [ -f "$RC_FILE" ] && grep -qF "# dsh-termux" "$RC_FILE" 2>/dev/null; then
+      path_prompt="Update PATH in $RC_DISPLAY to '$(dsh_display_path "$BIN_DIR")' (# dsh-termux)?"
+    else
+      path_prompt="Add '$(dsh_display_path "$BIN_DIR")' to PATH in $RC_DISPLAY (tagged # dsh-termux)?"
+    fi
+    if ask_yes_no "$path_prompt"; then
+      if dsh_ensure_path_in_rc "$BIN_DIR" "$RC_FILE" "$SHELL_KIND"; then
+        if [ "${DSH_PATH_STATUS:-}" = "added" ]; then
+          PATH_ADDED=1
+          ui_ok "Shell PATH" "added conditional guard to $RC_DISPLAY"
+        elif [ "${DSH_PATH_STATUS:-}" = "updated" ]; then
+          PATH_ADDED=1
+          ui_ok "Shell PATH" "updated conditional guard in $RC_DISPLAY"
+        else
+          ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
+        fi
+      elif [ "${DSH_PATH_STATUS:-}" = "conflict" ]; then
+        ui_warn "Shell PATH" "existing # dsh-termux block in $RC_DISPLAY is customized; update manually:"
+        dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
       else
-        ui_ok "Shell PATH" "already configured in $RC_DISPLAY (# dsh-termux)"
+        ui_warn "Shell PATH" "could not write $RC_DISPLAY — add manually:"
+        dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
       fi
     else
-      ui_warn "Shell PATH" "could not write $RC_DISPLAY — add manually:"
-      dsh_render_path_snippet "$SHELL_KIND" "$BIN_DIR" | ui_rail >&2
+      ui_info "Shell PATH" "skipped (run '$(dsh_display_path "$WRAPPER")' directly)"
     fi
-  else
-    ui_info "Shell PATH" "skipped (run '$(dsh_display_path "$WRAPPER")' directly)"
   fi
 else
   # Backward-compatibility fallback when installing older pre-2.0.4 tarballs
@@ -843,7 +922,7 @@ else
 fi
 
 # --- Self-check & Completion screen ------------------------------------------
-PROJ_VER="$(tr -d '[:space:]' < "$PREFIX/VERSION" 2>/dev/null || echo unknown)"
+PROJ_VER="$(tr -d '[:space:]' < "$INSTALL_PREFIX/VERSION" 2>/dev/null || echo unknown)"
 NODE_VER="$(run_glibc_node "$NODE_BIN" --version 2>/dev/null | tr -d '\r' || echo unknown)"
 DSH_VER="$(bash "$WRAPPER" --version 2>/dev/null | tr -d '\r' || echo unknown)"
 
@@ -855,7 +934,7 @@ print_completion() {
   printf '\n'
 
   local legacy_prefix="$HOME/.local/opt/dsh-termux-runtime"
-  if [ -d "$legacy_prefix" ] && [ "$PREFIX" != "$legacy_prefix" ]; then
+  if [ -d "$legacy_prefix" ] && [ "$INSTALL_PREFIX" != "$legacy_prefix" ]; then
     printf '  %s!%s  %sLegacy runtime found at %s%s\n' \
       "$DS_AMBER" "$NC" "$DS_SUB" "$(dsh_display_path "$legacy_prefix")" "$NC"
     printf '     %sRemove after verifying: rm -rf %s%s\n\n' "$DS_MUTED" "$legacy_prefix" "$NC"

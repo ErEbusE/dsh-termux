@@ -78,8 +78,11 @@ if ! node_ver_err="$(validate_node_version "$DSH_NODE_VERSION")"; then
 fi
 DSH_NODE_VERSION="${DSH_NODE_VERSION#v}"
 
-# Normalize empty app dir to <runtime>/app.
+# Normalize trailing slashes and empty app dir to <runtime>/app.
+while [ "${#DSH_RUNTIME_DIR}" -gt 1 ] && [[ "$DSH_RUNTIME_DIR" == */ ]]; do DSH_RUNTIME_DIR="${DSH_RUNTIME_DIR%/}"; done
 DSH_APP_DIR="${DSH_APP_DIR:-$DSH_RUNTIME_DIR/app}"
+while [ "${#DSH_APP_DIR}" -gt 1 ] && [[ "$DSH_APP_DIR" == */ ]]; do DSH_APP_DIR="${DSH_APP_DIR%/}"; done
+while [ "${#DSH_BIN_DIR}" -gt 1 ] && [[ "$DSH_BIN_DIR" == */ ]]; do DSH_BIN_DIR="${DSH_BIN_DIR%/}"; done
 
 export DSH_RUNTIME_DIR DSH_NODE_VERSION DSH_APP_DIR DSH_WEB_PORT DSH_BIN_DIR
 export DSH_ASSUME_YES
