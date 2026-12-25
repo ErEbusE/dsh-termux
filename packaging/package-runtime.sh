@@ -66,14 +66,30 @@ if [ "$phase" = stage ]; then
   cp packaging/install.sh ./install.sh
   [ -z "${GITHUB_ENV:-}" ] || echo "ARCHIVE=$ARCHIVE" >> "$GITHUB_ENV"
 
+  sum_files=("$ARCHIVE" "install.sh")
   if [ "$NO_PATCHSET" != 1 ]; then
     bash packaging/build-patchset.sh -r "$RT" -o "$PATCH_ARCHIVE"
     [ -z "${GITHUB_ENV:-}" ] || echo "PATCH_ARCHIVE=$PATCH_ARCHIVE" >> "$GITHUB_ENV"
-    echo "Built: $ARCHIVE + $PATCH_ARCHIVE"
-    ls -lh "$ARCHIVE" "$PATCH_ARCHIVE"
+    sum_files=("$ARCHIVE" "$PATCH_ARCHIVE" "install.sh")
+  fi
+
+  CHECKSUM_FILE="SHA256SUMS"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "${sum_files[@]}" > "$CHECKSUM_FILE"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "${sum_files[@]}" > "$CHECKSUM_FILE"
   else
-    echo "Built: $ARCHIVE (--no-patchset)"
-    ls -lh "$ARCHIVE"
+    echo "!! neither sha256sum nor shasum found in PATH" >&2
+    exit 1
+  fi
+  [ -z "${GITHUB_ENV:-}" ] || echo "CHECKSUM_FILE=$CHECKSUM_FILE" >> "$GITHUB_ENV"
+
+  if [ "$NO_PATCHSET" != 1 ]; then
+    echo "Built: $ARCHIVE + $PATCH_ARCHIVE + $CHECKSUM_FILE"
+    ls -lh "$ARCHIVE" "$PATCH_ARCHIVE" "$CHECKSUM_FILE"
+  else
+    echo "Built: $ARCHIVE + $CHECKSUM_FILE (--no-patchset)"
+    ls -lh "$ARCHIVE" "$CHECKSUM_FILE"
   fi
   exit 0
 fi

@@ -471,6 +471,56 @@ file_size_bytes() {
   printf '%s' "${sz:-0}"
 }
 
+install_sha256_file() {
+  local file="$1"
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$file" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$file" | awk '{print $1}'
+  else
+    echo "!! neither sha256sum nor shasum found in PATH" >&2
+    return 1
+  fi
+}
+
+install_verify_download_sha256() {
+  local file="$1" asset_name="$2" sums_url="$3" work="$4"
+  local sums_file http_code curl_rc expected actual
+  sums_file="$work/SHA256SUMS"
+  rm -f "$sums_file"
+  curl_rc=0
+  http_code="$(curl -sSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 \
+    -o "$sums_file" -w '%{http_code}' "$sums_url" 2>/dev/null)" || curl_rc=$?
+  if [ "$http_code" = "404" ]; then
+    rm -f "$sums_file"
+    if [ "${DSH_REQUIRE_CHECKSUM:-0}" = "1" ]; then
+      echo "!! SHA256SUMS not published at $sums_url (DSH_REQUIRE_CHECKSUM=1)" >&2
+      return 1
+    fi
+    echo "WARNING: SHA256SUMS not published for this release; skipping checksum verification (set DSH_REQUIRE_CHECKSUM=1 to enforce)." >&2
+    return 2
+  fi
+  if [ "$curl_rc" -ne 0 ] || [ "$http_code" != "200" ]; then
+    rm -f "$sums_file"
+    echo "!! failed to fetch SHA256SUMS from $sums_url (curl rc=$curl_rc, HTTP ${http_code:-unknown})" >&2
+    return 1
+  fi
+  expected="$(awk -v f="$asset_name" '$2 == f || $2 == ("*" f) { print $1; exit }' "$sums_file")"
+  if ! [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "!! SHA256SUMS missing valid SHA-256 entry for $asset_name" >&2
+    return 1
+  fi
+  actual="$(install_sha256_file "$file")" || return 1
+  if [ "${actual,,}" != "${expected,,}" ]; then
+    echo "!! SHA-256 mismatch for $asset_name" >&2
+    echo "   expected: $expected" >&2
+    echo "   actual  : $actual" >&2
+    return 1
+  fi
+  echo "    SHA-256 verified: $actual"
+  return 0
+}
+
 download_with_progress() {
   local url="$1" output="$2"
   local headers="${output}.headers"
@@ -603,6 +653,22 @@ if [ -z "$PKG" ]; then
 
   FINAL_BYTES="$(file_size_bytes "$DOWNLOADED")"
   ui_ok "Downloaded" "$ASSET ($(ui_format_mb "$FINAL_BYTES") MB)"
+
+  if [ "$RELEASE" = "latest" ]; then
+    SUMS_URL="https://github.com/$REPO/releases/latest/download/SHA256SUMS"
+  else
+    SUMS_URL="https://github.com/$REPO/releases/download/$RELEASE/SHA256SUMS"
+  fi
+  verify_rc=0
+  install_verify_download_sha256 "$DOWNLOADED" "$ASSET" "$SUMS_URL" "$WORK_DIR" >"$WORK_DIR/verify.log" 2>&1 || verify_rc=$?
+  case "$verify_rc" in
+    0) ui_ok "Verified" "$ASSET (SHA-256 OK)" ;;
+    2) ui_warn "Verify" "SHA256SUMS not published for $RELEASE; skipping checksum check" ;;
+    *)
+      ui_err "Verify" "Checksum verification failed for $ASSET"
+      dump_log_on_error "$WORK_DIR/verify.log"
+      exit 1 ;;
+  esac
   PKG="$DOWNLOADED"
 fi
 

@@ -1547,3 +1547,102 @@ grep -qF 'dsh-termux-legacy-rollback' "$U_LEG_RT_FAIL/app/node_modules/@deepseek
 
 unset DSH_PATCH_NODE
 echo "OK: scripts/update.sh offline mock E2E (check read-only, Node patch engine, atomic self-update, TTY reload, downgrade guard, v2.2.1 bridge, node SHA-256/auto-upgrade, floor guard, staging isolation, TTY help & errors)"
+
+# --- 12. Release asset SHA256SUMS verification (common.sh & install.sh) -----
+S256_DIR="$TMP/sha256sums-test"
+S256_BIN="$S256_DIR/bin"
+S256_WORK="$S256_DIR/work"
+mkdir -p "$S256_BIN" "$S256_WORK"
+S256_GOOD_TAR="$M_TAR"
+S256_GOOD_HASH="$(dsh_sha256_file "$S256_GOOD_TAR")"
+S256_BAD_HASH="$(printf '%064d' 0)"
+
+cat > "$S256_BIN/curl" <<'S256CURL'
+#!/bin/sh
+out=""
+write_fmt=""
+url=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -o) out="$2"; shift ;;
+    -w) write_fmt="$2"; shift ;;
+    http://*|https://*) url="$1" ;;
+  esac
+  shift
+done
+code="${MOCK_SUMS_CODE:-200}"
+case "$url" in
+  *dsh-termux-runtime.tar.gz)
+    if [ -n "$out" ]; then cp "$MOCK_RUNTIME_TAR" "$out"; else cat "$MOCK_RUNTIME_TAR"; fi
+    code="200"
+    ;;
+  *SHA256SUMS)
+    if [ "$code" = "200" ] && [ -n "${MOCK_SUMS_FILE:-}" ] && [ -f "$MOCK_SUMS_FILE" ]; then
+      if [ -n "$out" ]; then cp "$MOCK_SUMS_FILE" "$out"; else cat "$MOCK_SUMS_FILE"; fi
+    fi
+    ;;
+esac
+if [ "$write_fmt" = "%{http_code}" ]; then
+  printf '%s' "$code"
+fi
+[ "${MOCK_CURL_RC:-0}" -eq 0 ] || exit "$MOCK_CURL_RC"
+S256CURL
+chmod +x "$S256_BIN/curl"
+
+printf '%s  dsh-termux-runtime.tar.gz\n' "$S256_GOOD_HASH" > "$S256_DIR/sums-valid"
+printf '%s  dsh-termux-runtime.tar.gz\n' "$S256_BAD_HASH" > "$S256_DIR/sums-bad"
+printf '%s  other-file.tar.gz\n' "$S256_GOOD_HASH" > "$S256_DIR/sums-missing"
+
+# Direct helper tests
+rc=0
+PATH="$S256_BIN:$PATH" MOCK_SUMS_CODE=200 MOCK_SUMS_FILE="$S256_DIR/sums-valid" \
+  dsh_verify_release_sha256 "$S256_GOOD_TAR" "dsh-termux-runtime.tar.gz" "https://mock.test/SHA256SUMS" "$S256_WORK" >/dev/null || rc=$?
+[ "$rc" = "0" ] || fail "dsh_verify_release_sha256 valid expected rc=0, got $rc"
+
+rc=0
+PATH="$S256_BIN:$PATH" MOCK_SUMS_CODE=200 MOCK_SUMS_FILE="$S256_DIR/sums-bad" \
+  dsh_verify_release_sha256 "$S256_GOOD_TAR" "dsh-termux-runtime.tar.gz" "https://mock.test/SHA256SUMS" "$S256_WORK" >/dev/null 2>&1 || rc=$?
+[ "$rc" = "1" ] || fail "dsh_verify_release_sha256 mismatch expected rc=1, got $rc"
+
+rc=0
+PATH="$S256_BIN:$PATH" MOCK_SUMS_CODE=200 MOCK_SUMS_FILE="$S256_DIR/sums-missing" \
+  dsh_verify_release_sha256 "$S256_GOOD_TAR" "dsh-termux-runtime.tar.gz" "https://mock.test/SHA256SUMS" "$S256_WORK" >/dev/null 2>&1 || rc=$?
+[ "$rc" = "1" ] || fail "dsh_verify_release_sha256 missing entry expected rc=1, got $rc"
+
+rc=0
+PATH="$S256_BIN:$PATH" MOCK_SUMS_CODE=404 \
+  dsh_verify_release_sha256 "$S256_GOOD_TAR" "dsh-termux-runtime.tar.gz" "https://mock.test/SHA256SUMS" "$S256_WORK" >/dev/null 2>&1 || rc=$?
+[ "$rc" = "2" ] || fail "dsh_verify_release_sha256 404 default expected rc=2, got $rc"
+
+rc=0
+PATH="$S256_BIN:$PATH" MOCK_SUMS_CODE=404 DSH_REQUIRE_CHECKSUM=1 \
+  dsh_verify_release_sha256 "$S256_GOOD_TAR" "dsh-termux-runtime.tar.gz" "https://mock.test/SHA256SUMS" "$S256_WORK" >/dev/null 2>&1 || rc=$?
+[ "$rc" = "1" ] || fail "dsh_verify_release_sha256 404 with DSH_REQUIRE_CHECKSUM=1 expected rc=1, got $rc"
+
+rc=0
+PATH="$S256_BIN:$PATH" MOCK_SUMS_CODE=500 \
+  dsh_verify_release_sha256 "$S256_GOOD_TAR" "dsh-termux-runtime.tar.gz" "https://mock.test/SHA256SUMS" "$S256_WORK" >/dev/null 2>&1 || rc=$?
+[ "$rc" = "1" ] || fail "dsh_verify_release_sha256 HTTP 500 expected rc=1, got $rc"
+
+# packaging/install.sh offline mock download tests
+inst_dl_run() {
+  local sums_code="$1" sums_file="$2" req_ck="$3" dst="$4"
+  PATH="$S256_BIN:$M_TOOLS:$PATH" HOME="$M_HOME2" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+    MOCK_RUNTIME_TAR="$S256_GOOD_TAR" MOCK_SUMS_CODE="$sums_code" MOCK_SUMS_FILE="$sums_file" \
+    DSH_REQUIRE_CHECKSUM="$req_ck" \
+    bash "$REPO/packaging/install.sh" -y --prefix "$dst" --bin "$TMP/s256-bin-out" --no-modify-path < /dev/null 2>&1
+}
+inst_out="$(inst_dl_run 200 "$S256_DIR/sums-valid" 0 "$TMP/s256-ok")" || fail "install.sh valid SHA256SUMS failed: $inst_out"
+grep -qF 'SHA-256 OK' <<< "$inst_out" || fail "install.sh valid SHA256SUMS missing OK line: $inst_out"
+
+rc=0
+inst_out="$(inst_dl_run 200 "$S256_DIR/sums-bad" 0 "$TMP/s256-bad")" || rc=$?
+[ "$rc" -ne 0 ] || fail "install.sh accepted mismatched SHA256SUMS: $inst_out"
+
+inst_out="$(inst_dl_run 404 "" 0 "$TMP/s256-404")" || fail "install.sh failed on 404 SHA256SUMS without strict mode: $inst_out"
+grep -qF 'skipping checksum check' <<< "$inst_out" || fail "install.sh 404 missing warning: $inst_out"
+
+rc=0
+inst_out="$(inst_dl_run 404 "" 1 "$TMP/s256-404-strict")" || rc=$?
+[ "$rc" -ne 0 ] || fail "install.sh accepted 404 SHA256SUMS with DSH_REQUIRE_CHECKSUM=1: $inst_out"
+echo "OK: release asset SHA256SUMS verification (common.sh + install.sh: valid, mismatch, missing, 404, strict 404, 500)"

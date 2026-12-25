@@ -197,6 +197,7 @@ jobs:
           path: |
             ${{ env.ARCHIVE }}
             ${{ env.PATCH_ARCHIVE }}
+            ${{ env.CHECKSUM_FILE }}
             install.sh
             release-body.md
           if-no-files-found: error
@@ -230,6 +231,7 @@ jobs:
           files: |
             dist/dsh-termux-runtime.tar.gz
             dist/dsh-termux-patches.tar.gz
+            dist/SHA256SUMS
             dist/install.sh
 
       - name: Sync release branch (stable workflow_dispatch)
@@ -267,6 +269,6 @@ jobs:
             echo "- prerelease: \`${{ needs.build.outputs.is_prerelease }}\`"
             echo
             echo '```text'
-            sha256sum dist/dsh-termux-runtime.tar.gz dist/dsh-termux-patches.tar.gz dist/install.sh
+            sha256sum dist/dsh-termux-runtime.tar.gz dist/dsh-termux-patches.tar.gz dist/SHA256SUMS dist/install.sh
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

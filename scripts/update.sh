@@ -604,6 +604,13 @@ stage_patch_set() {
     echo "!! failed to download dsh-termux-patches.tar.gz from $REPO" >&2
     return 1
   }
+  local verify_rc=0
+  dsh_verify_release_sha256 "$pkg" "dsh-termux-patches.tar.gz" \
+    "https://github.com/$REPO/releases/latest/download/SHA256SUMS" "$work" || verify_rc=$?
+  case "$verify_rc" in
+    0|2) ;;
+    *) return 1 ;;
+  esac
   tar -xzf "$pkg" -C "$dest" lib scripts patches VERSION || {
     echo "!! downloaded patch-set archive has unexpected layout" >&2
     return 1

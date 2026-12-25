@@ -484,6 +484,50 @@ dsh_sha256_file() {
   fi
 }
 
+# Verify a downloaded release asset against a published SHA256SUMS file.
+# Returns:
+#   0 — SHA-256 matched
+#   1 — verification failed (network/HTTP error != 404, missing entry, mismatch,
+#       or HTTP 404 with DSH_REQUIRE_CHECKSUM=1)
+#   2 — SHA256SUMS not published (HTTP 404) and DSH_REQUIRE_CHECKSUM != 1
+dsh_verify_release_sha256() {
+  local file="$1" asset_name="$2" sums_url="$3" work="$4"
+  local sums_file http_code curl_rc expected actual
+  sums_file="$work/SHA256SUMS"
+  rm -f "$sums_file"
+  curl_rc=0
+  http_code="$(curl -sSL --retry 2 --retry-delay 2 --connect-timeout 15 --max-time 60 \
+    -o "$sums_file" -w '%{http_code}' "$sums_url" 2>/dev/null)" || curl_rc=$?
+  if [ "$http_code" = "404" ]; then
+    rm -f "$sums_file"
+    if [ "${DSH_REQUIRE_CHECKSUM:-0}" = "1" ]; then
+      echo "!! SHA256SUMS not published at $sums_url (DSH_REQUIRE_CHECKSUM=1)" >&2
+      return 1
+    fi
+    echo "WARNING: SHA256SUMS not published for this release; skipping checksum verification (set DSH_REQUIRE_CHECKSUM=1 to enforce)." >&2
+    return 2
+  fi
+  if [ "$curl_rc" -ne 0 ] || [ "$http_code" != "200" ]; then
+    rm -f "$sums_file"
+    echo "!! failed to fetch SHA256SUMS from $sums_url (curl rc=$curl_rc, HTTP ${http_code:-unknown})" >&2
+    return 1
+  fi
+  expected="$(awk -v f="$asset_name" '$2 == f || $2 == ("*" f) { print $1; exit }' "$sums_file")"
+  if ! [[ "$expected" =~ ^[0-9a-fA-F]{64}$ ]]; then
+    echo "!! SHA256SUMS missing valid SHA-256 entry for $asset_name" >&2
+    return 1
+  fi
+  actual="$(dsh_sha256_file "$file")" || return 1
+  if [ "${actual,,}" != "${expected,,}" ]; then
+    echo "!! SHA-256 mismatch for $asset_name" >&2
+    echo "   expected: $expected" >&2
+    echo "   actual  : $actual" >&2
+    return 1
+  fi
+  echo "    SHA-256 verified: $actual"
+  return 0
+}
+
 dsh_extract_node_archive() {
   local archive="$1" dest="$2"
   mkdir -p "$dest"

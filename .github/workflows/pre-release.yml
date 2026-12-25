@@ -280,6 +280,7 @@ jobs:
           name: dsh-termux-prerelease-${{ steps.id.outputs.sha }}-${{ github.run_id }}
           path: |
             dsh-termux-runtime.tar.gz
+            SHA256SUMS
             install.sh
           if-no-files-found: error
           retention-days: 7
@@ -353,6 +354,7 @@ jobs:
           name: prerelease-payload-${{ github.run_id }}
           path: |
             ${{ env.ARCHIVE }}
+            ${{ env.CHECKSUM_FILE }}
             install.sh
             prerelease-body.md
           if-no-files-found: error
@@ -420,6 +422,7 @@ jobs:
           body_path: dist/prerelease-body.md
           files: |
             dist/dsh-termux-runtime.tar.gz
+            dist/SHA256SUMS
             dist/install.sh
 
       - name: Summarize publish
@@ -432,6 +435,6 @@ jobs:
             echo "- node: \`${{ needs.build.outputs.node_ver }}\`"
             echo
             echo '```text'
-            sha256sum dist/dsh-termux-runtime.tar.gz dist/install.sh
+            sha256sum dist/dsh-termux-runtime.tar.gz dist/SHA256SUMS dist/install.sh
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"

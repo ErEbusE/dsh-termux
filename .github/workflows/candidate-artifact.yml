@@ -87,9 +87,9 @@ jobs:
           } > candidate-evidence/provenance.txt
           sha256sum dsh-termux-runtime.tar.gz install.sh VERSION \
             > candidate-evidence/checksums.txt
-          cp dsh-termux-patches.tar.gz candidate-evidence/
+          cp dsh-termux-patches.tar.gz SHA256SUMS candidate-evidence/
           cat candidate-evidence/provenance.txt candidate-evidence/checksums.txt
-          for f in dsh-termux-runtime.tar.gz install.sh VERSION; do
+          for f in dsh-termux-runtime.tar.gz install.sh SHA256SUMS VERSION; do
             test -s "$f" || { echo "!! missing/empty required artifact: $f" >&2; exit 1; }
           done
 

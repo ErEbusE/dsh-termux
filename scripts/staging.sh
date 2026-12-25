@@ -169,7 +169,7 @@ cmd_install() {
   fi
 
   if [ -n "$pkg_path" ] || [ -n "$release_tag" ]; then
-    local tmp_root dl_dir tarball url staging_parent staging_new staging_backup elf_log
+    local tmp_root dl_dir tarball url sums_url staging_parent staging_new staging_backup elf_log
     tmp_root="${TMPDIR:-$HOME/.cache/dsh-termux}"
     mkdir -p "$tmp_root"
     dl_dir="$(mktemp -d "$tmp_root/dsh-staging-pkg.XXXXXXXX")"
@@ -190,8 +190,10 @@ cmd_install() {
     else
       if [ "$release_tag" = "latest" ]; then
         url="https://github.com/${DSH_REPO}/releases/latest/download/dsh-termux-runtime.tar.gz"
+        sums_url="https://github.com/${DSH_REPO}/releases/latest/download/SHA256SUMS"
       else
         url="https://github.com/${DSH_REPO}/releases/download/${release_tag}/dsh-termux-runtime.tar.gz"
+        sums_url="https://github.com/${DSH_REPO}/releases/download/${release_tag}/SHA256SUMS"
       fi
       tarball="$dl_dir/dsh-termux-runtime.tar.gz"
       ui_info "Source" "${DSH_REPO} (${release_tag})"
@@ -201,6 +203,16 @@ cmd_install() {
         exit 1
       fi
       ui_ok "Download" "dsh-termux-runtime.tar.gz fetched"
+      local verify_rc=0
+      dsh_verify_release_sha256 "$tarball" "dsh-termux-runtime.tar.gz" "$sums_url" "$dl_dir" >"$dl_dir/verify.log" 2>&1 || verify_rc=$?
+      case "$verify_rc" in
+        0) ui_ok "Verified" "dsh-termux-runtime.tar.gz (SHA-256 OK)" ;;
+        2) ui_warn "Verify" "SHA256SUMS not published for ${release_tag}; skipping checksum check" ;;
+        *)
+          ui_err "Verify" "Checksum verification failed for dsh-termux-runtime.tar.gz"
+          dump_log_on_error "$dl_dir/verify.log"
+          exit 1 ;;
+      esac
     fi
 
     staging_parent="$(dirname "$STAGING_DIR")"

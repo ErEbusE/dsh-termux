@@ -136,6 +136,23 @@ jobs:
             [ -s "$f" ] || { echo "::error::Missing or empty upload asset: $f"; exit 1; }
           done
 
+          stage_sums="$EV_DIR/SHA256SUMS"
+          if [ -f "$stage_sums" ]; then
+            echo "==> Verifying SHA256SUMS"
+            mkdir -p work/sums-check
+            ln -sf "$RT_DIR/dsh-termux-runtime.tar.gz" work/sums-check/dsh-termux-runtime.tar.gz
+            ln -sf "$EV_DIR/dsh-termux-patches.tar.gz" work/sums-check/dsh-termux-patches.tar.gz
+            ln -sf "$RT_DIR/install.sh" work/sums-check/install.sh
+            (cd work/sums-check && sha256sum -c "$stage_sums")
+          else
+            echo "==> Generating SHA256SUMS from verified candidate assets"
+            mkdir -p work/sums-gen
+            ln -sf "$RT_DIR/dsh-termux-runtime.tar.gz" work/sums-gen/dsh-termux-runtime.tar.gz
+            ln -sf "$EV_DIR/dsh-termux-patches.tar.gz" work/sums-gen/dsh-termux-patches.tar.gz
+            ln -sf "$RT_DIR/install.sh" work/sums-gen/install.sh
+            (cd work/sums-gen && sha256sum dsh-termux-runtime.tar.gz dsh-termux-patches.tar.gz install.sh > "$stage_sums")
+          fi
+
           {
             echo "rt_dir=$RT_DIR"
             echo "ev_dir=$EV_DIR"
@@ -156,6 +173,7 @@ jobs:
           gh release upload "$RELEASE_TAG" -R "$GH_REPO" \
             "${RT_DIR}/dsh-termux-runtime.tar.gz" \
             "${EV_DIR}/dsh-termux-patches.tar.gz" \
+            "${EV_DIR}/SHA256SUMS" \
             "${RT_DIR}/install.sh" \
             --clobber
 
@@ -190,6 +208,7 @@ jobs:
             sha256sum \
               "${RT_DIR}/dsh-termux-runtime.tar.gz" \
               "${EV_DIR}/dsh-termux-patches.tar.gz" \
+              "${EV_DIR}/SHA256SUMS" \
               "${RT_DIR}/install.sh"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
