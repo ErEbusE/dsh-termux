@@ -145,7 +145,7 @@ fi
 # 11c. update.sh patches --from (bumped VERSION -> applies patch & verifies marker)
 printf '9.9.10-test\n' > "$U_FROM/VERSION"
 u_bump_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
-  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" DSH_LANG=zh \
   bash "$U_RT/scripts/update.sh" patches --from "$U_FROM")"
 grep -qF 'applied 1, skipped 0 (1 markers verified)' <<< "$u_bump_out" \
   || fail "update.sh patches missing compact summary: $u_bump_out"
@@ -829,7 +829,7 @@ grep -qF 'update patches --force' <<< "$no_cl_out" || fail "missing self-heal hi
 grep -qF 'github.com/ErEbusE/dsh-termux/releases' <<< "$no_cl_out" || fail "missing releases URL: $no_cl_out"
 
 u_notes_since="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
-  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" DSH_LANG=zh \
   bash "$U_RT/scripts/update.sh" notes --since 9.9.9-test)"
 grep -qF 'v9.9.10-test' <<< "$u_notes_since" || fail "update.sh notes --since missing v9.9.10-test: $u_notes_since"
 if grep -qF '初始测试版本' <<< "$u_notes_since"; then
