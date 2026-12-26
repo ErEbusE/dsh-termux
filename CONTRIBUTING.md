@@ -66,7 +66,7 @@ bash tests/run.sh probe <app_dir> [node_bin]  # 对隔离树跑真机行为探�
 `main` 仅做开发集成，**不会触发发版**；正式发版由专用 `release` 分支驱动：
 
 1. 在 `main` 上确认 `bash tests/run.sh` 全绿并在真机通过 `dsh-staging` 验收。
-2. 在 [CHANGELOG.md](CHANGELOG.md) 与 [CHANGELOG.en.md](CHANGELOG.en.md) 顶部同步追加 `## vX.Y.Z (YYYY-MM-DD)` 区块（一级 `- ` 写主要变更用于跨版本更新摘要，缩进 `  - ` 写技术细节，`### 升级提示` / `### Upgrade Notes` 放操作指引；CI 自动截取作为 Release 正文），并执行 `node tests/doc-sync.mjs --write` 刷新清单；如需切换内置上游版本，同步更新根目录 `DSH_VERSION`（如 `@deepseek-ai/dsh@0.3.0-rc.4` 或 `@deepseek-ai/dsh@latest`）；如终端 UI 或版本号有变，可运行 `python3 assets/generate.py` 刷新 README 演示 SVG。
+2. 在 [CHANGELOG.md](CHANGELOG.md) 与 [CHANGELOG.en.md](CHANGELOG.en.md) 顶部同步追加 `## vX.Y.Z (YYYY-MM-DD)` 区块（一级 `- ` 写主要变更用于跨版本更新摘要，缩进 `  - ` 写技术细节，`### 升级提示` / `### Upgrade Notes` 放操作指引；CI 自动截取作为 Release 正文），并执行 `node tests/doc-sync.mjs --write` 刷新清单；如需切换内置上游版本，同步更新根目录 `DSH_VERSION`（如 `@deepseek-ai/dsh@0.3.0-rc.4` 或 `@deepseek-ai/dsh@latest`）；如终端 UI 或帮助文案有变，可运行 `python3 assets/generate.py` 刷新 README 演示 SVG。
 3. 如本次包含本项目代码/补丁变更，单独提交一次 `VERSION` bump（如 `2.1.2`）。
 4. 将 `release` 分支快进到目标提交并推送，即自动触发 `release.yml` 按 `DSH_VERSION` 构建发布：
    ```sh

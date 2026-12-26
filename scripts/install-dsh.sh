@@ -14,7 +14,9 @@ RUNTIME_DIR="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
 NODE_BIN="$RUNTIME_DIR/node/bin/node"
 NPM_CLI="$RUNTIME_DIR/node/lib/node_modules/npm/bin/npm-cli.js"
 APP_DIR="${DSH_APP_DIR:-$RUNTIME_DIR/app}"
-DSH_VERSION="${DSH_VERSION:-@deepseek-ai/dsh@latest}"
+# dsh 目标 spec 单一事实源: 仓库根 DSH_VERSION 文件 (DSH_VERSION 环境变量仍可覆盖)。
+DSH_VERSION_FILE="$(tr -d '[:space:]' < "$BASE_DIR/DSH_VERSION" 2>/dev/null || true)"
+DSH_VERSION="${DSH_VERSION:-${DSH_VERSION_FILE:-@deepseek-ai/dsh@latest}}"
 
 # dsh ships ~60 dependencies; npm's arborist needs more than the ~2GB default
 # V8 heap when resolving that tree on a fresh install (verified: it OOMs with

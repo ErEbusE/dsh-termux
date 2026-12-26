@@ -1579,6 +1579,11 @@ cmd_node() {
       exit 1
     fi
 
+    local node_archive
+    node_archive="$(dsh_node_archive_name "$target_ver")"
+    if [[ "$node_archive" == *.tar.gz ]]; then
+      ui_info "Node.js" "xz not found; using .tar.gz fallback (install xz-utils for smaller downloads)"
+    fi
     if ! run_with_spinner "Downloading & verifying Node.js v${target_ver}..." "$work/dl.log" \
       dsh_download_and_verify_node "$target_ver" "$work"; then
       ui_err "Download" "Failed to download or verify Node.js v${target_ver}."
@@ -1586,12 +1591,12 @@ cmd_node() {
       ui_hint "You can set DSH_NODE_MIRROR=<mirror> or pass --from <local-tarball>."
       exit 1
     fi
-    ui_ok "Verified" "node-v${target_ver}-linux-arm64.tar.xz (SHA-256 OK, ${LAST_ELAPSED}s)"
+    ui_ok "Verified" "${node_archive} (SHA-256 OK, ${LAST_ELAPSED}s)"
 
     staged="$RUNTIME_DIR/node.new.$$"
     CLEANUP_DIRS+=("$staged")
     if ! run_with_spinner "Installing & verifying Node.js v${target_ver}..." "$work/install.log" \
-      dsh_stage_and_swap_node "$work" "$work/node-v${target_ver}-linux-arm64.tar.xz" "$target_ver" "$staged" "$NODE_ROOT" 0; then
+      dsh_stage_and_swap_node "$work" "$work/${node_archive}" "$target_ver" "$staged" "$NODE_ROOT" 0; then
       ui_err "Node.js" "Failed to configure or swap Node.js v${target_ver}."
       dump_log_on_error "$work/install.log"
       exit 1
@@ -1673,8 +1678,30 @@ auto_refresh_machinery() {
   exec bash "$RUNTIME_DIR/scripts/update.sh" "${ORIG_ARGV[@]}"
 }
 
+_highest_dist_tag_ver() {
+  local tags_json="${1:-}" best="" k v cmp_rc
+  [ -n "$tags_json" ] || return 1
+  for k in latest next alpha; do
+    v="$(_parse_dist_tag_field "$tags_json" "$k" || true)"
+    [ -n "$v" ] || continue
+    _dsh_semver_parts "$v" >/dev/null 2>&1 || continue
+    if [ -z "$best" ]; then
+      best="$v"
+    else
+      cmp_rc=0; dsh_version_cmp "$v" "$best" || cmp_rc=$?
+      [ "$cmp_rc" = "1" ] && best="$v"
+    fi
+  done
+  [ -n "$best" ] || return 1
+  printf '%s\n' "$best"
+}
+
 pick_target_spec() {
   local tags_json="$1" current_ver="${2:-}"
+  local default_spec="${DSH_DEFAULT_SPEC:-latest}"
+  if [ "$default_spec" = "highest" ]; then
+    default_spec="$(_highest_dist_tag_ver "$tags_json" || echo "latest")"
+  fi
   if [ -n "$SPEC" ]; then
     printf '@deepseek-ai/dsh@%s\n' "$SPEC"
     return
@@ -1684,7 +1711,7 @@ pick_target_spec() {
     return
   fi
   if [ "$DSH_ASSUME_YES" = "1" ]; then
-    printf '@deepseek-ai/dsh@latest\n'
+    printf '@deepseek-ai/dsh@%s\n' "$default_spec"
     return
   fi
 
@@ -1701,6 +1728,8 @@ pick_target_spec() {
         badge="  ${DS_BLUE_300}(installed)${NC}"
       elif [ "$floor_rc" = "0" ]; then
         badge="  ${DS_DIM}(below floor)${NC}"
+      elif [ "${DSH_BOOTSTRAP_INSTALL:-0}" = "1" ] && { [ "$v" = "$default_spec" ] || [ "$k" = "$default_spec" ]; }; then
+        badge="  ${DS_GREEN}(recommended)${NC}"
       fi
       printf '    %s[%d]%s %s%-8s%s %s->%s %s%s%s%s\n' \
         "$DS_BLUE_300" "$i" "$NC" "$DS_SUB" "$k" "$NC" "$DS_DIM" "$NC" "$DS_TEXT" "$v" "$NC" "$badge" >&2
@@ -1711,12 +1740,12 @@ pick_target_spec() {
     ' "$tags_json" 2>/dev/null || true)
   fi
   printf '    %s[0]%s %sexact version%s\n' "$DS_BLUE_300" "$NC" "$DS_MUTED" "$NC" >&2
-  if ! read -r -p "  ${DS_BLUE_450}▸${NC} Select [1-$((i - 1)), 0=exact, Enter=latest]: " choice; then
+  if ! read -r -p "  ${DS_BLUE_450}▸${NC} Select [1-$((i - 1)), 0=exact, Enter=${default_spec}]: " choice; then
     ui_err "Input" "Unexpected EOF while reading selection (pass -y, -t <tag>, or -v <ver>)."
     exit 1
   fi
   if [ -z "$choice" ]; then
-    printf '@deepseek-ai/dsh@latest\n'
+    printf '@deepseek-ai/dsh@%s\n' "$default_spec"
     return
   fi
   if [ "$choice" = "0" ]; then
@@ -1735,15 +1764,26 @@ pick_target_spec() {
     printf '@deepseek-ai/dsh@%s\n' "${keys[$((choice - 1))]}"
     return
   fi
-  ui_warn "Select" "unrecognized choice '$choice'; defaulting to latest"
-  printf '@deepseek-ai/dsh@latest\n'
+  ui_warn "Select" "unrecognized choice '$choice'; defaulting to ${default_spec}"
+  printf '@deepseek-ai/dsh@%s\n' "$default_spec"
 }
 
 cmd_dsh() {
-  ui_header "Updater"
-  require_runtime
+  local is_bootstrap="${DSH_BOOTSTRAP_INSTALL:-0}"
+  if [ "$is_bootstrap" = "1" ]; then
+    ui_stage_header "dsh Install"
+    if [ ! -x "$NODE_BIN" ]; then
+      ui_err "Runtime" "glibc Node not found at $(dsh_display_path "$NODE_BIN")"
+      exit 1
+    fi
+    mkdir -p "$APP_DIR"
+    [ -f "$APP_DIR/package.json" ] || printf '{"private":true}\n' > "$APP_DIR/package.json"
+  else
+    ui_header "Updater"
+    require_runtime
+  fi
 
-  local work node_ver old_node_ver target_node_ver staged proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary mig_warn mig_warn_v04
+  local work node_ver old_node_ver target_node_ver node_archive staged proj_ver current_ver tags_json target_spec target_ver floor_rc new_ver patch_summary mig_warn mig_warn_v04
   make_work_dir work "dsh"
 
   if ! run_with_spinner "Checking glibc Node..." "$work/node.log" configure_glibc_node "$NODE_BIN"; then
@@ -1752,7 +1792,9 @@ cmd_dsh() {
     exit 1
   fi
 
-  auto_refresh_machinery "$work"
+  if [ "$is_bootstrap" != "1" ]; then
+    auto_refresh_machinery "$work"
+  fi
 
   node_ver="$(local_node_version)"
   if ! validate_node_version "$node_ver" >/dev/null 2>&1; then
@@ -1769,6 +1811,7 @@ cmd_dsh() {
       exit 1
     fi
     old_node_ver="$node_ver"
+    node_archive="$(dsh_node_archive_name "$target_node_ver")"
     if ! run_with_spinner "Downloading & verifying Node.js v${target_node_ver}..." "$work/node-dl.log" \
       dsh_download_and_verify_node "$target_node_ver" "$work"; then
       ui_err "Node.js" "Failed to download or verify Node.js v${target_node_ver}."
@@ -1779,7 +1822,7 @@ cmd_dsh() {
     staged="$RUNTIME_DIR/node.new.$$"
     CLEANUP_DIRS+=("$staged")
     if ! run_with_spinner "Installing & verifying Node.js v${target_node_ver}..." "$work/node-install.log" \
-      dsh_stage_and_swap_node "$work" "$work/node-v${target_node_ver}-linux-arm64.tar.xz" "$target_node_ver" "$staged" "$NODE_ROOT" 0; then
+      dsh_stage_and_swap_node "$work" "$work/${node_archive}" "$target_node_ver" "$staged" "$NODE_ROOT" 0; then
       ui_err "Node.js" "Failed to configure or swap Node.js v${target_node_ver}."
       dump_log_on_error "$work/node-install.log"
       exit 1
@@ -1789,8 +1832,12 @@ cmd_dsh() {
   fi
 
   proj_ver="$(local_project_version)"
-  current_ver="$(local_dsh_version)"
-  ui_info "Installed" "dsh ${current_ver} (dsh-termux v${proj_ver} · Node v${node_ver})"
+  if [ "$is_bootstrap" = "1" ] && [ ! -f "$APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js" ]; then
+    current_ver="none"
+  else
+    current_ver="$(local_dsh_version)"
+    ui_info "Installed" "dsh ${current_ver} (dsh-termux v${proj_ver} · Node v${node_ver})"
+  fi
 
   run_with_spinner "Querying npm registry for @deepseek-ai/dsh..." "$work/tags.json" \
     fetch_dist_tags_json || true
@@ -1934,8 +1981,12 @@ cmd_dsh() {
     dump_log_on_error "$work/elf.log"
     exit 1
   fi
-  rewrite_launcher
-  ui_ok "Runtime" "glibc ELFs & launcher updated"
+  if [ "$is_bootstrap" != "1" ]; then
+    rewrite_launcher
+    ui_ok "Runtime" "glibc ELFs & launcher updated"
+  else
+    ui_ok "Runtime" "glibc ELFs configured"
+  fi
 
   new_ver="$(local_dsh_version)"
   mig_warn="$(dsh_warn_removed_agent_loop_agents "$target_ver" "${DSH_HOME:-$HOME/.dsh}" 2>&1 || true)"
@@ -1949,9 +2000,13 @@ cmd_dsh() {
     dump_warn_text "$mig_warn_v04"
   fi
 
+  _sync_update_check_snapshot "$proj_ver" "${tags_json:-}" "$new_ver" || true
+  if [ "$is_bootstrap" = "1" ]; then
+    return 0
+  fi
+
   print_completion "$proj_ver" "dsh ${current_ver} -> ${new_ver}" \
     "Node v${node_ver} · Termux arm64" "dsh"
-  _sync_update_check_snapshot "$proj_ver" "${tags_json:-}" "$new_ver" || true
   if [ "${DSH_UPDATER_REFRESHED:-0}" = "1" ] && { [ -z "$(_changelog_script || true)" ] || [ -z "$(_changelog_file || true)" ]; }; then
     _ensure_local_changelog_assets "$work" >/dev/null 2>&1 || true
   fi

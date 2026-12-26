@@ -114,7 +114,8 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   sync-upstream-notes:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [matrix]
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -137,6 +138,54 @@ jobs:
           mkdir -p /tmp/upstream-notes
           node packaging/sync-upstream-changelog.mjs --out-dir /tmp/upstream-notes
 
+      - name: Emit VERIFIED_CHANNELS (only when patch matrix passed)
+        if: needs.matrix.result == 'success'
+        run: |
+          set -euo pipefail
+          node - /tmp/upstream-notes/VERIFIED_CHANNELS <<'MJS'
+          import fs from "node:fs";
+          const outPath = process.argv[2];
+          const res = await fetch("https://registry.npmjs.org/-/package/@deepseek-ai%2Fdsh/dist-tags");
+          if (!res.ok) throw new Error(`HTTP ${res.status} fetching dist-tags`);
+          const tags = await res.json();
+          const parse = (v) => {
+            const m = String(v || "").trim().match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
+            return m ? { maj: +m[1], min: +m[2], pat: +m[3], pre: m[4] ? m[4].split(".") : [] } : null;
+          };
+          const cmp = (a, b) => {
+            const pa = parse(a), pb = parse(b);
+            if (!pa || !pb) return 0;
+            for (const k of ["maj", "min", "pat"]) if (pa[k] !== pb[k]) return pa[k] < pb[k] ? -1 : 1;
+            if (!pa.pre.length && !pb.pre.length) return 0;
+            if (!pa.pre.length) return 1;
+            if (!pb.pre.length) return -1;
+            for (let i = 0; i < Math.max(pa.pre.length, pb.pre.length); i++) {
+              if (i >= pa.pre.length) return -1;
+              if (i >= pb.pre.length) return 1;
+              const [x, y] = [pa.pre[i], pb.pre[i]];
+              if (x === y) continue;
+              const [xn, yn] = [/^\d+$/.test(x), /^\d+$/.test(y)];
+              if (xn && yn) return BigInt(x) < BigInt(y) ? -1 : 1;
+              if (xn !== yn) return xn ? -1 : 1;
+              return x < y ? -1 : 1;
+            }
+            return 0;
+          };
+          const lines = [];
+          const candidates = [];
+          for (const [key, envKey] of [["latest", "DSH_LATEST"], ["next", "DSH_NEXT"], ["alpha", "DSH_ALPHA"]]) {
+            if (typeof tags[key] === "string" && parse(tags[key])) {
+              lines.push(`${envKey}=${tags[key]}`);
+              candidates.push(tags[key]);
+            }
+          }
+          if (candidates.length === 0) throw new Error("No valid dist-tags resolved");
+          candidates.sort((a, b) => cmp(b, a));
+          lines.push(`DSH_RECOMMENDED=${candidates[0]}`);
+          fs.writeFileSync(outPath, `${lines.join("\n")}\n`, "utf8");
+          console.log(`Wrote ${outPath}:\n${lines.join("\n")}`);
+          MJS
+
       - name: Publish to orphan branch upstream-notes (only if changed)
         run: |
           set -euo pipefail
@@ -152,6 +201,10 @@ jobs:
           cp /tmp/upstream-notes/UPSTREAM_CHANGELOG.md ./UPSTREAM_CHANGELOG.md
           cp /tmp/upstream-notes/UPSTREAM_CHANGELOG.en.md ./UPSTREAM_CHANGELOG.en.md
           git add UPSTREAM_CHANGELOG.md UPSTREAM_CHANGELOG.en.md
+          if [ -f /tmp/upstream-notes/VERIFIED_CHANNELS ]; then
+            cp /tmp/upstream-notes/VERIFIED_CHANNELS ./VERIFIED_CHANNELS
+            git add VERIFIED_CHANNELS
+          fi
           if git diff --cached --quiet; then
             echo "upstream-notes already up to date"
             exit 0

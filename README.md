@@ -38,6 +38,8 @@ curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/instal
 ```
 
 > 常用参数：指定版本 `-r <tag>`、离线安装 `-p <tarball>`、自定义目录 `--prefix <dir>` / `--bin <dir>`、不改 Shell 配置 `--no-modify-path`（通过 `curl ... | bash -s -- <参数>` 传递，完整说明见 `install.sh -h`）。
+>
+> 进阶轻量安装（建议 8GB+ 内存）：附加 `--minimal` 可跳过预构建全量包，仅从 GitHub 拉取 61 KB 骨架，并直接在线安装 Node.js 与最新已验证版 `dsh`（支持 `--dsh <tag|ver>` 指定版本、`-i` 管道交互选版本，以及标准环境变量 `DSH_NODE_MIRROR` / `npm_config_registry`）。
 
 ![dsh-termux 安装运行画面](assets/demo-install.svg)
 

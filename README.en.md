@@ -38,6 +38,8 @@ curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/instal
 ```
 
 > Common flags: pin a release `-r <tag>`, offline tarball `-p <tarball>`, custom dirs `--prefix <dir>` / `--bin <dir>`, skip shell RC edits `--no-modify-path` (pass via `curl ... | bash -s -- <flags>`; see `install.sh -h`).
+>
+> Advanced lightweight install (8GB+ RAM recommended): pass `--minimal` to skip the bundled runtime tarball, fetch only the 61 KB skeleton from GitHub, and install Node.js plus the latest verified `dsh` directly via npm (supports `--dsh <tag|ver>`, `-i` for interactive channel selection even when piped, and standard `DSH_NODE_MIRROR` / `npm_config_registry` env vars).
 
 ![dsh-termux installer terminal output](assets/demo-install.svg)
 

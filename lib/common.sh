@@ -559,7 +559,18 @@ dsh_extract_node_archive() {
   esac
 }
 
-# Download node-v<ver>-linux-arm64.tar.xz and verify its SHA-256 against SHASUMS256.txt.
+# Preferred Node.js archive filename: .tar.xz when `xz` is available (smaller),
+# falling back to .tar.gz (gzip via built-in tar) so xz-utils is never required.
+dsh_node_archive_name() {
+  local ver="${1#v}"
+  if command -v xz >/dev/null 2>&1; then
+    printf 'node-v%s-linux-arm64.tar.xz\n' "$ver"
+  else
+    printf 'node-v%s-linux-arm64.tar.gz\n' "$ver"
+  fi
+}
+
+# Download node-v<ver>-linux-arm64.tar.{xz,gz} and verify its SHA-256 against SHASUMS256.txt.
 dsh_download_and_verify_node() {
   local target_ver="$1" work="$2"
   local arch mirror tarball_name tarball shasums expected actual
@@ -571,7 +582,7 @@ dsh_download_and_verify_node() {
 
   mirror="${DSH_NODE_MIRROR:-https://nodejs.org/dist}"
   mirror="${mirror%/}"
-  tarball_name="node-v${target_ver}-linux-arm64.tar.xz"
+  tarball_name="$(dsh_node_archive_name "$target_ver")"
   tarball="$work/$tarball_name"
   shasums="$work/SHASUMS256.txt"
 

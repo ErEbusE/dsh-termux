@@ -31,7 +31,6 @@ if ! node_ver_err="$(validate_node_version "$NODE_VERSION")"; then
   exit 1
 fi
 NODE_VERSION="${NODE_VERSION#v}"
-TARBALL="node-v${NODE_VERSION}-linux-arm64"
 
 LOG_ROOT="${TMPDIR:-$HOME/.cache/dsh-termux}"
 mkdir -p "$LOG_ROOT"
@@ -76,16 +75,20 @@ ui_ok "glibc" "glibc-runner ready ($(command -v grun))"
 # --- 4. Node.js ------------------------------------------------------------
 mkdir -p "$RUNTIME_DIR"
 fetch_node() {
-  local staged="$RUNTIME_DIR/node.new.$$"
+  local staged="$RUNTIME_DIR/node.new.$$" archive_name
+  archive_name="$(dsh_node_archive_name "$NODE_VERSION")"
+  if [[ "$archive_name" == *.tar.gz ]]; then
+    ui_info "Node.js" "xz not found; using .tar.gz fallback (install xz-utils for smaller downloads)"
+  fi
   ui_step "Download" "Node.js v${NODE_VERSION} (${DSH_NODE_MIRROR:-https://nodejs.org/dist})"
   if ! dsh_download_and_verify_node "$NODE_VERSION" "$LOG_DIR" >"$LOG_DIR/node-dl.log" 2>&1; then
     ui_err "Download" "Failed to download or verify Node.js v${NODE_VERSION}."
     dump_log_on_error "$LOG_DIR/node-dl.log"
     exit 1
   fi
-  ui_ok "Verified" "${TARBALL}.tar.xz (SHA-256 OK)"
+  ui_ok "Verified" "${archive_name} (SHA-256 OK)"
   ui_step "Extract" "Staging & swapping Node.js v${NODE_VERSION} -> $(dsh_display_path "$NODE_ROOT")"
-  if ! dsh_stage_and_swap_node "$LOG_DIR" "$LOG_DIR/${TARBALL}.tar.xz" "$NODE_VERSION" "$staged" "$NODE_ROOT" 0 >"$LOG_DIR/node-swap.log" 2>&1; then
+  if ! dsh_stage_and_swap_node "$LOG_DIR" "$LOG_DIR/${archive_name}" "$NODE_VERSION" "$staged" "$NODE_ROOT" 0 >"$LOG_DIR/node-swap.log" 2>&1; then
     ui_err "Install" "Failed to stage or swap Node.js v${NODE_VERSION}."
     dump_log_on_error "$LOG_DIR/node-swap.log"
     exit 1

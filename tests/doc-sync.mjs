@@ -9,7 +9,7 @@
 //      each rule's implementation + lib/common.sh environment-fix function bodies match.
 //   3. CHANGELOG*.md <-> VERSION:
 //      the top release section in both CHANGELOG.md and CHANGELOG.en.md equals v<VERSION>.
-//   4. Demo SVGs (assets/demo-*.svg) <-> generator, versions, UI block, and updater help.
+//   4. Demo SVGs (assets/demo-*.svg) <-> generator, UI block, and updater help.
 //
 // Usage:
 //   node tests/doc-sync.mjs           # verify against tests/doc-sync.json
@@ -172,7 +172,9 @@ async function computeState() {
     state.patches.envFunctions[fn] = sha12(body);
   }
 
-  // 3. Demo SVG freshness: track generator, version pins, shared UI block, and updater help
+  // 3. Demo SVG freshness: track generator, shared UI block, and updater help
+  //    (deliberately decoupled from VERSION / NODE_VERSION / DSH_VERSION so routine
+  //    upstream version bumps never force noisy SVG regeneration).
   const updateSh = readRepo("scripts/update.sh");
   const uiBlock = extractSentinelBlock(commonSh, "# dsh-ui-embed-begin", "# dsh-ui-embed-end");
   const helpBlock = extractSentinelBlock(updateSh, "# help-begin", "# help-end");
@@ -182,7 +184,6 @@ async function computeState() {
   if (!subHelpFn) structuralErrors.push("scripts/update.sh missing emit_subcmd_help_lines().");
   state.assets.sources = {
     generatePy: sha12(readRepo("assets/generate.py")),
-    versions: sha12(`${version}\n${readRepo("NODE_VERSION").trim()}\n${readRepo("DSH_VERSION").trim()}`),
     uiEmbed: sha12(uiBlock || ""),
     updateHelp: sha12(`${helpBlock || ""}\n---\n${subHelpFn || ""}`),
   };

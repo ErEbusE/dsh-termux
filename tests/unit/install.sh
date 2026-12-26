@@ -55,8 +55,14 @@ echo "OK: scripts/staging.sh (sync-creds 0600 one-way isolation + clean)"
 
 # --- 7. packaging/install.sh CLI contract -----------------------------------
 inst_help="$(bash "$REPO/packaging/install.sh" -h)"
-for opt in -y --yes -r --release -p --package --prefix --bin --no-modify-path -h --help; do
+for opt in -y --yes -r --release -p --package --minimal --dsh -i --interactive --prefix --bin --no-modify-path -h --help; do
   grep -qF -- "$opt" <<< "$inst_help" || fail "install.sh -h missing $opt"
+done
+for bad_combo in "--minimal -p $M_TAR" "--dsh alpha" "-i" "--minimal -i -y" "--minimal -i --dsh alpha"; do
+  combo_rc=0
+  # shellcheck disable=SC2086
+  bash "$REPO/packaging/install.sh" $bad_combo >/dev/null 2>&1 || combo_rc=$?
+  [ "$combo_rc" = "2" ] || fail "install.sh $bad_combo expected rc=2, got $combo_rc"
 done
 # install.sh must never auto-hijack a leftover *-runtime.tar.gz in $PWD
 if grep -q '\*-runtime\.tar\.gz' "$REPO/packaging/install.sh"; then
@@ -379,3 +385,227 @@ br_err="$(PATH="$M_TOOLS:$PATH" DSH_DSH_VERSION="@deepseek-ai/dsh@0.1.0" DSH_RUN
 grep -qF "$DSH_NPM_SUPPORT_FLOOR" <<< "$br_err" \
   || fail "build-runtime.sh floor refusal missing floor ($DSH_NPM_SUPPORT_FLOOR): $br_err"
 echo "OK: build-runtime.sh floor guard rejects below-floor npm spec"
+
+# --- 15. packaging/install.sh --minimal (bootstrap via patches tarball + .tar.gz fallback + -i)
+MIN_DIR="$TMP/minimal-test"
+MIN_TOOLS="$MIN_DIR/tools"
+MIN_BIN_NOXZ="$MIN_DIR/no-xz-bin"
+MIN_PATCH_TAR="$MIN_DIR/dsh-termux-patches.tar.gz"
+MIN_NODE_STAGE="$MIN_DIR/node-stage/node-v24.24.0-linux-arm64"
+MIN_NODE_TGZ="$MIN_DIR/node-v24.24.0-linux-arm64.tar.gz"
+MIN_NODE_TXZ="$MIN_DIR/node-v24.24.0-linux-arm64.tar.xz"
+MIN_SUMS="$MIN_DIR/release-SHA256SUMS"
+MIN_NODE_SUMS="$MIN_DIR/node-SHASUMS256.txt"
+MIN_CHANNELS="$MIN_DIR/VERIFIED_CHANNELS"
+MIN_HOME="$MIN_DIR/home"
+MIN_PREFIX="$MIN_DIR/prefix/dsh-termux"
+MIN_USER_BIN="$MIN_DIR/user-bin"
+mkdir -p "$MIN_TOOLS" "$MIN_BIN_NOXZ" "$MIN_HOME" "$MIN_USER_BIN" \
+  "$MIN_NODE_STAGE/bin" "$MIN_NODE_STAGE/lib/node_modules/npm/bin"
+
+# Pack real patchset (lib/common.sh, lib/patches.sh, scripts/update.sh, patches/*, VERSION, NODE_VERSION...)
+bash "$REPO/packaging/build-patchset.sh" -r "$REPO" -o "$MIN_PATCH_TAR" >/dev/null
+# Override patches/rules.mjs inside a test patchset so our mock npm package satisfies apply.mjs cleanly
+MIN_PS_STAGE="$MIN_DIR/ps-stage"
+mkdir -p "$MIN_PS_STAGE"
+tar -xzf "$MIN_PATCH_TAR" -C "$MIN_PS_STAGE"
+printf '24.24.0\n' > "$MIN_PS_STAGE/NODE_VERSION"
+cat > "$MIN_PS_STAGE/patches/rules.mjs" <<'MINRULES'
+export const PATCH_RULES = [
+  {
+    id: "mock-minimal-rule",
+    required: true,
+    targets: [{ rel: "dsh-mock/lib/index.js", marker: "dsh-termux-mock-minimal" }],
+    apply(src) { return src.replace("const m = 1;", "const m = 1; // dsh-termux-mock-minimal"); },
+  },
+];
+export const GLOBAL_INVARIANTS = [];
+MINRULES
+tar -czf "$MIN_PATCH_TAR" -C "$MIN_PS_STAGE" lib scripts patches VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
+printf '%s  dsh-termux-patches.tar.gz\n' "$(dsh_sha256_file "$MIN_PATCH_TAR")" > "$MIN_SUMS"
+
+# Mock glibc Node archive (.tar.gz and .tar.xz) whose node binary simulates npm dist-tags & install
+cat > "$MIN_NODE_STAGE/bin/node" <<'MINNODE'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+  echo "v24.24.0"
+  exit 0
+fi
+if [ "${1:-}" = "-e" ]; then
+  if [ "$2" = "process.exit(0)" ]; then exit 0; fi
+  if printf '%s' "$2" | grep -q 'process\.versions'; then exit 1; fi
+  exec "${REAL_HOST_NODE}" "$@"
+fi
+if [ "${1:-}" = "--expose-internals" ]; then
+  cat "$(dirname "$2")/../.mock-ver" 2>/dev/null || echo "unknown"
+  exit 0
+fi
+case "${2:-}" in
+  view)
+    if [ "${4:-}" = "dist-tags" ]; then
+      printf '{"latest":"0.3.0-rc.4","next":"0.3.0-rc.5","alpha":"0.4.0-alpha.2"}\n'
+    else
+      spec="${3#@deepseek-ai/dsh@}"
+      case "$spec" in
+        latest) echo "0.3.0-rc.4" ;;
+        next)   echo "0.3.0-rc.5" ;;
+        alpha)  echo "0.4.0-alpha.2" ;;
+        *)      echo "$spec" ;;
+      esac
+    fi
+    exit 0 ;;
+  install)
+    ver="${3#@deepseek-ai/dsh@}"
+    mkdir -p node_modules/@deepseek-ai/dsh/lib node_modules/@deepseek-ai/dsh-mock/lib
+    printf '// mock dsh %s\n' "$ver" > node_modules/@deepseek-ai/dsh/lib/bin.js
+    printf '{"name":"@deepseek-ai/dsh","version":"%s"}\n' "$ver" > node_modules/@deepseek-ai/dsh/package.json
+    printf '%s\n' "$ver" > node_modules/@deepseek-ai/dsh/.mock-ver
+    printf 'const m = 1;\n' > node_modules/@deepseek-ai/dsh-mock/lib/index.js
+    exit 0 ;;
+esac
+exit 0
+MINNODE
+chmod +x "$MIN_NODE_STAGE/bin/node"
+printf '// mock npm-cli\n' > "$MIN_NODE_STAGE/lib/node_modules/npm/bin/npm-cli.js"
+tar -czf "$MIN_NODE_TGZ" -C "$MIN_DIR/node-stage" node-v24.24.0-linux-arm64
+if command -v xz >/dev/null 2>&1; then
+  tar -cJf "$MIN_NODE_TXZ" -C "$MIN_DIR/node-stage" node-v24.24.0-linux-arm64
+fi
+{
+  printf '%s  node-v24.24.0-linux-arm64.tar.gz\n' "$(dsh_sha256_file "$MIN_NODE_TGZ")"
+  [ -f "$MIN_NODE_TXZ" ] && printf '%s  node-v24.24.0-linux-arm64.tar.xz\n' "$(dsh_sha256_file "$MIN_NODE_TXZ")"
+} > "$MIN_NODE_SUMS"
+
+cat > "$MIN_CHANNELS" <<'MINCH'
+DSH_LATEST=0.3.0-rc.4
+DSH_NEXT=0.3.0-rc.5
+DSH_ALPHA=0.4.0-alpha.2
+DSH_RECOMMENDED=0.4.0-alpha.2
+MINCH
+
+# Mock tools (grun, patchelf, uname, curl) and a PATH directory with no `xz` to prove .tar.gz fallback
+cp "$M_TOOLS/grun" "$M_TOOLS/patchelf" "$M_TOOLS/uname" "$MIN_TOOLS/"
+cat > "$MIN_TOOLS/curl" <<MINCURL
+#!/bin/sh
+out="" write_fmt="" url=""
+while [ \$# -gt 0 ]; do
+  case "\$1" in
+    -o) out="\$2"; shift ;;
+    -w) write_fmt="\$2"; shift ;;
+    http://*|https://*) url="\$1" ;;
+  esac
+  shift
+done
+code="200"
+src=""
+case "\$url" in
+  *dsh-termux-patches.tar.gz) src="$MIN_PATCH_TAR" ;;
+  *SHA256SUMS)                src="$MIN_SUMS" ;;
+  *node-v24.24.0-linux-arm64.tar.gz) src="$MIN_NODE_TGZ" ;;
+  *node-v24.24.0-linux-arm64.tar.xz) src="$MIN_NODE_TXZ" ;;
+  *SHASUMS256.txt)            src="$MIN_NODE_SUMS" ;;
+  *VERIFIED_CHANNELS)
+    if [ "\${MOCK_CHANNELS_404:-0}" = "1" ]; then code="404"; else src="$MIN_CHANNELS"; fi ;;
+  *) code="404" ;;
+esac
+if [ "\$code" = "200" ] && [ -n "\$src" ] && [ -f "\$src" ]; then
+  if [ -n "\$out" ]; then cp "\$src" "\$out"; else cat "\$src"; fi
+fi
+if [ "\$write_fmt" = "%{http_code}" ]; then printf '%s' "\$code"; fi
+[ "\$code" = "200" ] || exit 22
+MINCURL
+chmod +x "$MIN_TOOLS/curl"
+
+# Populate a minimal tool dir without `xz` so command -v xz fails
+for cmd in sh bash cat cp mv rm mkdir mktemp tar gzip ls sleep sed grep awk tr head tail cut chmod ln readlink dirname basename date sha256sum shasum cksum stat env timeout wc find; do
+  cmd_path="$(command -v "$cmd" 2>/dev/null || true)"
+  [ -n "$cmd_path" ] && ln -sf "$cmd_path" "$MIN_BIN_NOXZ/$cmd"
+done
+REAL_NODE_BIN="$(command -v node)"
+
+# (a) --minimal without `xz`: falls back to .tar.gz with friendly notice, reads VERIFIED_CHANNELS -> 0.4.0-alpha.2
+min_out="$(PATH="$MIN_TOOLS:$MIN_BIN_NOXZ" HOME="$MIN_HOME" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_SHELL="/usr/bin/bash" DSH_PATCH_NODE="$REAL_NODE_BIN" REAL_HOST_NODE="$REAL_NODE_BIN" \
+  bash "$REPO/packaging/install.sh" --minimal --prefix "$MIN_PREFIX" --bin "$MIN_USER_BIN" --no-modify-path < /dev/null 2>&1)"
+grep -qF 'xz not found; using .tar.gz fallback' <<< "$min_out" \
+  || fail "minimal without xz missing friendly .tar.gz fallback notice: $min_out"
+[ "$(cat "$MIN_PREFIX/app/node_modules/@deepseek-ai/dsh/.mock-ver")" = "0.4.0-alpha.2" ] \
+  || fail "minimal did not install DSH_RECOMMENDED=0.4.0-alpha.2"
+grep -qF 'dsh-termux-mock-minimal' "$MIN_PREFIX/app/node_modules/@deepseek-ai/dsh-mock/lib/index.js" \
+  || fail "minimal did not apply patch set"
+[ -x "$MIN_PREFIX/bin/dsh" ] && [ -L "$MIN_USER_BIN/dsh" ] || fail "minimal did not wire launcher/symlink"
+[ -f "$MIN_PREFIX/.update-check" ] || fail "minimal did not seed .update-check snapshot"
+
+# (b) --minimal with --dsh latest overrides VERIFIED_CHANNELS
+MIN_PREFIX2="$MIN_DIR/prefix2/dsh-termux"
+PATH="$MIN_TOOLS:$PATH" HOME="$MIN_HOME" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_SHELL="/usr/bin/bash" DSH_PATCH_NODE="$REAL_NODE_BIN" REAL_HOST_NODE="$REAL_NODE_BIN" \
+  bash "$REPO/packaging/install.sh" --minimal --dsh latest --prefix "$MIN_PREFIX2" --bin "$MIN_USER_BIN" --no-modify-path < /dev/null >/dev/null
+[ "$(cat "$MIN_PREFIX2/app/node_modules/@deepseek-ai/dsh/.mock-ver")" = "0.3.0-rc.4" ] \
+  || fail "minimal --dsh latest did not install 0.3.0-rc.4"
+
+# (c) --minimal when VERIFIED_CHANNELS returns 404 falls back to highest SemVer from dist-tags (0.4.0-alpha.2)
+MIN_PREFIX3="$MIN_DIR/prefix3/dsh-termux"
+PATH="$MIN_TOOLS:$PATH" HOME="$MIN_HOME" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" MOCK_CHANNELS_404=1 \
+  DSH_SHELL="/usr/bin/bash" DSH_PATCH_NODE="$REAL_NODE_BIN" REAL_HOST_NODE="$REAL_NODE_BIN" \
+  bash "$REPO/packaging/install.sh" --minimal --prefix "$MIN_PREFIX3" --bin "$MIN_USER_BIN" --no-modify-path < /dev/null >/dev/null
+[ "$(cat "$MIN_PREFIX3/app/node_modules/@deepseek-ai/dsh/.mock-ver")" = "0.4.0-alpha.2" ] \
+  || fail "minimal 404 fallback did not pick highest SemVer 0.4.0-alpha.2"
+
+# (d) --minimal -i under piped stdin (`curl | bash` simulation) reads channel choice from /dev/tty
+MIN_PREFIX4="$MIN_DIR/prefix4/dsh-termux"
+python3 - "$REPO/packaging/install.sh" "$MIN_TOOLS:$PATH" "$MIN_HOME" "$TMP" "$M_GLIBC" \
+  "$REAL_NODE_BIN" "$MIN_PREFIX4" "$MIN_USER_BIN" <<'PY' || fail "minimal -i piped /dev/tty interactive test failed"
+import os, pty, select, subprocess, sys, time
+
+inst_sh, path_env, home, tmpdir, glibc, real_node, prefix, user_bin = sys.argv[1:]
+master, slave = pty.openpty()
+env = os.environ.copy()
+env.update({
+    "PATH": path_env, "HOME": home, "TMPDIR": tmpdir, "GLIBC_PREFIX": glibc,
+    "DSH_SHELL": "/usr/bin/bash", "DSH_PATCH_NODE": real_node, "REAL_HOST_NODE": real_node,
+    "TERM": "dumb",
+})
+
+def setup_ctty():
+    os.setsid()
+    import fcntl, termios
+    fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+# Pipe script on stdin (simulating `curl ... | bash -s -- --minimal -i`) while keeping slave as /dev/tty
+script_bytes = open(inst_sh, "rb").read()
+proc = subprocess.Popen(
+    ["bash", "-s", "--", "--minimal", "-i", "--prefix", prefix, "--bin", user_bin, "--no-modify-path"],
+    stdin=subprocess.PIPE, stdout=slave, stderr=slave, env=env, preexec_fn=setup_ctty,
+)
+os.close(slave)
+proc.stdin.write(script_bytes)
+proc.stdin.close()
+
+buf = b""
+sent = False
+deadline = time.time() + 30
+while time.time() < deadline:
+    r, _, _ = select.select([master], [], [], 0.2)
+    if r:
+        try:
+            chunk = os.read(master, 4096)
+            if not chunk:
+                break
+            buf += chunk
+            if not sent and b"Select [" in buf:
+                # Choose option 2 (next -> 0.3.0-rc.5)
+                os.write(master, b"2\n")
+                sent = True
+        except OSError:
+            break
+    if proc.poll() is not None:
+        break
+rc = proc.wait(timeout=10)
+os.close(master)
+assert rc == 0, f"piped --minimal -i exited {rc}:\n{buf.decode('utf-8', 'replace')}"
+assert sent, f"piped --minimal -i never showed interactive menu:\n{buf.decode('utf-8', 'replace')}"
+got_ver = open(os.path.join(prefix, "app/node_modules/@deepseek-ai/dsh/.mock-ver")).read().strip()
+assert got_ver == "0.3.0-rc.5", f"expected selected option 2 (0.3.0-rc.5), got {got_ver}"
+PY
+echo "OK: packaging/install.sh --minimal (VERIFIED_CHANNELS, .tar.gz fallback, --dsh override, 404 highest SemVer, piped -i /dev/tty menu)"

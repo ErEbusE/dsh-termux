@@ -8,8 +8,12 @@ set -euo pipefail
 REPO="${DSH_REPO:-ErEbusE/dsh-termux}"
 RELEASE="${DSH_RELEASE:-latest}"
 DSH_ASSUME_YES=0
+EXPLICIT_YES=0
 NO_MODIFY_PATH="${DSH_NO_MODIFY_PATH:-0}"
 PKG=""
+MINIMAL=0
+DSH_TARGET=""
+INTERACTIVE=0
 INSTALL_PREFIX="${DSH_RUNTIME_DIR:-$HOME/.local/opt/dsh-termux}"
 BIN_DIR="${DSH_BIN_DIR:-$HOME/.local/bin}"
 PIPE_MODE=0
@@ -222,6 +226,9 @@ Options:
   -y, --yes            auto-accept prompts (automatic when piped via curl | bash)
   -r, --release TAG    GitHub release tag to install (default: latest; or $DSH_RELEASE)
   -p, --package FILE   install from a local runtime tarball (offline)
+  --minimal            lightweight online install (61 KB skeleton + Node + latest dsh via npm)
+  --dsh TAG|VER        target @deepseek-ai/dsh dist-tag or exact version (with --minimal)
+  -i, --interactive    choose dsh version interactively via /dev/tty (with --minimal)
   --prefix DIR         runtime directory (default: ~/.local/opt/dsh-termux)
   --bin DIR            symlink directory for `dsh` (default: ~/.local/bin)
   --no-modify-path     do not modify shell config files (.bashrc, .zshrc, config.fish)
@@ -229,6 +236,8 @@ Options:
 
 Examples:
   curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash
+  curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash -s -- --minimal
+  curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/latest/download/install.sh | bash -s -- --minimal -i
   curl -fsSL https://github.com/ErEbusE/dsh-termux/releases/download/v3.1.3/install.sh | bash -s -- -r v3.1.3
   bash install.sh -p ./dsh-termux-runtime.tar.gz -y
   bash install.sh --no-modify-path
@@ -295,6 +304,15 @@ usage_styled() {
   usage_opt "-p, --package FILE" \
     "${DS_BLUE_300}-p${DS_DIM},${NC} ${DS_BLUE_300}--package${NC} ${DS_ICE}FILE${NC}" \
     "install from a local runtime tarball (offline)"
+  usage_opt "--minimal" \
+    "${DS_BLUE_300}--minimal${NC}" \
+    "lightweight online install (61 KB skeleton + Node + latest dsh via npm)"
+  usage_opt "--dsh TAG|VER" \
+    "${DS_BLUE_300}--dsh${NC} ${DS_ICE}TAG|VER${NC}" \
+    "target @deepseek-ai/dsh dist-tag or exact version (with --minimal)"
+  usage_opt "-i, --interactive" \
+    "${DS_BLUE_300}-i${DS_DIM},${NC} ${DS_BLUE_300}--interactive${NC}" \
+    "choose dsh version interactively via /dev/tty (with --minimal)"
   usage_opt "--prefix DIR" \
     "${DS_BLUE_300}--prefix${NC} ${DS_ICE}DIR${NC}" \
     "runtime directory (default: ~/.local/opt/dsh-termux)"
@@ -336,13 +354,20 @@ usage() {
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    -y|--yes) DSH_ASSUME_YES=1 ;;
+    -y|--yes) DSH_ASSUME_YES=1; EXPLICIT_YES=1 ;;
     -r|--release)
       [ $# -ge 2 ] || { ui_err "Usage" "-r/--release requires a tag"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       RELEASE="$2"; shift ;;
     -p|--package)
       [ $# -ge 2 ] || { ui_err "Usage" "-p/--package requires a file path"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       PKG="$2"; shift ;;
+    --minimal)
+      MINIMAL=1 ;;
+    --dsh)
+      [ $# -ge 2 ] || { ui_err "Usage" "--dsh requires a dist-tag or version (e.g. alpha or 0.4.0-alpha.2)"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
+      DSH_TARGET="$2"; shift ;;
+    -i|--interactive)
+      INTERACTIVE=1 ;;
     --prefix)
       [ $# -ge 2 ] || { ui_err "Usage" "--prefix requires a directory"; ui_hint "Run 'bash install.sh -h' for usage."; exit 2; }
       INSTALL_PREFIX="$2"; shift ;;
@@ -360,6 +385,27 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+
+if [ "$MINIMAL" = "1" ] && [ -n "$PKG" ]; then
+  ui_err "Usage" "--minimal cannot be combined with -p/--package"
+  exit 2
+fi
+if [ -n "$DSH_TARGET" ] && [ "$MINIMAL" != "1" ]; then
+  ui_err "Usage" "--dsh requires --minimal"
+  exit 2
+fi
+if [ "$INTERACTIVE" = "1" ] && [ "$MINIMAL" != "1" ]; then
+  ui_err "Usage" "-i/--interactive requires --minimal"
+  exit 2
+fi
+if [ "$INTERACTIVE" = "1" ] && [ "$EXPLICIT_YES" = "1" ]; then
+  ui_err "Usage" "-i/--interactive cannot be combined with -y/--yes"
+  exit 2
+fi
+if [ "$INTERACTIVE" = "1" ] && [ -n "$DSH_TARGET" ]; then
+  ui_err "Usage" "-i/--interactive cannot be combined with --dsh"
+  exit 2
+fi
 
 if [ ! -t 0 ] && [ "$DSH_ASSUME_YES" != "1" ]; then
   DSH_ASSUME_YES=1
@@ -431,6 +477,7 @@ install_confirm() {
 
 # --- Unified temp workspace & cursor cleanup ---------------------------------
 WORK_DIR=""
+STAGED_PREFIX=""
 DOWNLOAD_CURL_PID=""
 CURSOR_HIDDEN=0
 
@@ -443,6 +490,10 @@ cleanup() {
   if [ "$CURSOR_HIDDEN" = "1" ]; then
     printf '\033[?25h' >&2 2>/dev/null || true
     CURSOR_HIDDEN=0
+  fi
+  if [ -n "${STAGED_PREFIX:-}" ] && [ -d "$STAGED_PREFIX" ]; then
+    rm -rf "$STAGED_PREFIX"
+    STAGED_PREFIX=""
   fi
   if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
@@ -679,7 +730,10 @@ if [ -f "$INSTALL_PREFIX/VERSION" ]; then
   fi
 fi
 
-if [ -n "$PKG" ]; then
+if [ "$MINIMAL" = "1" ]; then
+  ui_info "Target" "minimal ($RELEASE -> $(dsh_display_path "$INSTALL_PREFIX"))"
+  [ -n "$DSH_TARGET" ] && ui_info "dsh spec" "$DSH_TARGET"
+elif [ -n "$PKG" ]; then
   ui_info "Target" "local tarball -> $(dsh_display_path "$INSTALL_PREFIX")"
 else
   ui_info "Target" "$RELEASE -> $(dsh_display_path "$INSTALL_PREFIX")"
@@ -691,40 +745,37 @@ DL_BASE="${TMPDIR:-$HOME/.cache/dsh-termux}"
 mkdir -p "$DL_BASE"
 WORK_DIR="$(mktemp -d "$DL_BASE/dsh-install.XXXXXXXX")"
 
-if [ -z "$PKG" ]; then
-  ASSET="dsh-termux-runtime.tar.gz"
+PREFIX_PARENT="$(dirname "$INSTALL_PREFIX")"
+mkdir -p "$PREFIX_PARENT"
+STAGED_PREFIX="${INSTALL_PREFIX}.new.$$"
+BACKUP_PREFIX="${INSTALL_PREFIX}.old.$$"
+rm -rf "$STAGED_PREFIX" "$BACKUP_PREFIX"
+
+if [ "$MINIMAL" = "1" ]; then
+  if [ "$INTERACTIVE" = "1" ] && [ ! -t 0 ] && [ ! -r /dev/tty ]; then
+    ui_err "Input" "-i/--interactive requires a readable /dev/tty when piped."
+    exit 1
+  fi
+
+  ASSET="dsh-termux-patches.tar.gz"
   if [ "$RELEASE" = "latest" ]; then
     URL="https://github.com/$REPO/releases/latest/download/$ASSET"
+    SUMS_URL="https://github.com/$REPO/releases/latest/download/SHA256SUMS"
   else
     URL="https://github.com/$REPO/releases/download/$RELEASE/$ASSET"
+    SUMS_URL="https://github.com/$REPO/releases/download/$RELEASE/SHA256SUMS"
   fi
   DOWNLOADED="$WORK_DIR/$ASSET"
   ui_step "Download" "$ASSET ($RELEASE)"
-
-  if [ -t 2 ] && [ "${TERM:-}" != "dumb" ]; then
-    if ! download_with_progress "$URL" "$DOWNLOADED"; then
-      ui_err "Download" "Failed to download $ASSET ($RELEASE)"
-      dump_log_on_error "${DOWNLOADED}.err"
-      ui_hint "Check network or tag '$RELEASE', or pass -p <tarball>."
-      exit 1
-    fi
-  else
-    if ! curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -sS -o "$DOWNLOADED" "$URL" 2>"${DOWNLOADED}.err"; then
-      ui_err "Download" "Failed to download $ASSET ($RELEASE)"
-      dump_log_on_error "${DOWNLOADED}.err"
-      ui_hint "Check network or tag '$RELEASE', or pass -p <tarball>."
-      exit 1
-    fi
+  if ! curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 --max-time 60 -sS \
+    -o "$DOWNLOADED" "$URL" 2>"${DOWNLOADED}.err"; then
+    ui_err "Download" "Failed to download $ASSET ($RELEASE)"
+    dump_log_on_error "${DOWNLOADED}.err"
+    ui_hint "Check network or tag '$RELEASE', or use the default bundled install."
+    exit 1
   fi
+  ui_ok "Downloaded" "$ASSET ($(file_size_bytes "$DOWNLOADED") B)"
 
-  FINAL_BYTES="$(file_size_bytes "$DOWNLOADED")"
-  ui_ok "Downloaded" "$ASSET ($(ui_format_mb "$FINAL_BYTES") MB)"
-
-  if [ "$RELEASE" = "latest" ]; then
-    SUMS_URL="https://github.com/$REPO/releases/latest/download/SHA256SUMS"
-  else
-    SUMS_URL="https://github.com/$REPO/releases/download/$RELEASE/SHA256SUMS"
-  fi
   verify_rc=0
   install_verify_download_sha256 "$DOWNLOADED" "$ASSET" "$SUMS_URL" "$WORK_DIR" >"$WORK_DIR/verify.log" 2>&1 || verify_rc=$?
   case "$verify_rc" in
@@ -735,56 +786,197 @@ if [ -z "$PKG" ]; then
       dump_log_on_error "$WORK_DIR/verify.log"
       exit 1 ;;
   esac
-  PKG="$DOWNLOADED"
-fi
 
-if [ ! -f "$PKG" ]; then
-  ui_err "Tarball" "Runtime tarball not found: $PKG"
-  ui_hint "Pass a valid file path with -p <tarball>, or omit -p to download from GitHub."
-  exit 1
-fi
-PKG="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
-
-# --- Validate tarball before touching $INSTALL_PREFIX ------------------------
-TAR_LIST="$WORK_DIR/tar.list"
-if ! tar -tzf "$PKG" > "$TAR_LIST" 2>"$WORK_DIR/tar.err"; then
-  ui_err "Tarball" "Invalid or corrupted runtime tarball: $(dsh_display_path "$PKG")"
-  dump_log_on_error "$WORK_DIR/tar.err"
-  exit 1
-fi
-for req in "lib/common.sh" "node/bin/node" "app/node_modules/@deepseek-ai/dsh/lib/bin.js"; do
-  if ! grep -Eq "^(\./)?${req}$" "$TAR_LIST"; then
-    ui_err "Tarball" "Runtime tarball is missing required entry: $req"
+  TAR_LIST="$WORK_DIR/tar.list"
+  if ! tar -tzf "$DOWNLOADED" > "$TAR_LIST" 2>"$WORK_DIR/tar.err"; then
+    ui_err "Tarball" "Invalid or corrupted patchset tarball: $ASSET"
+    dump_log_on_error "$WORK_DIR/tar.err"
     exit 1
   fi
-done
+  for req in "lib/common.sh" "lib/patches.sh" "scripts/update.sh" "patches/apply.mjs" "patches/rules.mjs" "VERSION" "NODE_VERSION"; do
+    if ! grep -Eq "^(\./)?${req}$" "$TAR_LIST"; then
+      ui_err "Tarball" "Patchset tarball is missing required entry: $req"
+      exit 1
+    fi
+  done
 
-# Confirm BEFORE extracting or sourcing any code from the tarball.
-if ! install_confirm "Install dsh-termux into $(dsh_display_path "$INSTALL_PREFIX")?"; then
-  ui_info "Status" "Aborted by user."
-  exit 1
+  if ! install_confirm "Install dsh-termux (minimal) into $(dsh_display_path "$INSTALL_PREFIX")?"; then
+    ui_info "Status" "Aborted by user."
+    exit 1
+  fi
+
+  mkdir -p "$WORK_DIR/lib" "$STAGED_PREFIX"
+  tar -xzf "$DOWNLOADED" -C "$WORK_DIR" lib/common.sh
+  # shellcheck source=../lib/common.sh
+  source "$WORK_DIR/lib/common.sh"
+
+  if ! tar -xzf "$DOWNLOADED" -C "$STAGED_PREFIX"; then
+    ui_err "Extract" "Failed to unpack patchset tarball."
+    exit 1
+  fi
+  if ! declare -F dsh_node_archive_name >/dev/null 2>&1 || ! grep -qF 'DSH_BOOTSTRAP_INSTALL' "$STAGED_PREFIX/scripts/update.sh" 2>/dev/null; then
+    ui_err "Version" "Release '${RELEASE}' patchset does not support --minimal bootstrap."
+    ui_hint "Use a newer release tag, or install without --minimal."
+    exit 1
+  fi
+  ui_ok "Extracted" "skeleton -> $(dsh_display_path "$STAGED_PREFIX")"
+
+  TARGET_NODE_VER="${DSH_NODE_VERSION:-$(tr -d '[:space:]' < "$STAGED_PREFIX/NODE_VERSION" 2>/dev/null || true)}"
+  TARGET_NODE_VER="${TARGET_NODE_VER#v}"
+  if [ -z "$TARGET_NODE_VER" ] || ! validate_node_version "$TARGET_NODE_VER" >/dev/null 2>&1; then
+    ui_err "Node.js" "Unsupported Node.js version '${TARGET_NODE_VER}' (required: ${DSH_NODE_VERSION_REQ})."
+    exit 1
+  fi
+  NODE_ARCHIVE="$(dsh_node_archive_name "$TARGET_NODE_VER")"
+  if [[ "$NODE_ARCHIVE" == *.tar.gz ]]; then
+    ui_info "Node.js" "xz not found; using .tar.gz fallback (install xz-utils for smaller downloads)"
+  fi
+  ui_step "Node.js" "Downloading v${TARGET_NODE_VER} (${DSH_NODE_MIRROR:-https://nodejs.org/dist})"
+  if ! dsh_download_and_verify_node "$TARGET_NODE_VER" "$WORK_DIR" >"$WORK_DIR/node-dl.log" 2>&1; then
+    ui_err "Node.js" "Failed to download or verify Node.js v${TARGET_NODE_VER}."
+    dump_log_on_error "$WORK_DIR/node-dl.log"
+    ui_hint "You can set DSH_NODE_MIRROR=<mirror> and retry."
+    exit 1
+  fi
+  ui_ok "Verified" "${NODE_ARCHIVE} (SHA-256 OK)"
+
+  ui_step "Node.js" "Configuring glibc Node.js v${TARGET_NODE_VER}..."
+  if ! dsh_stage_and_swap_node "$WORK_DIR" "$WORK_DIR/$NODE_ARCHIVE" "$TARGET_NODE_VER" \
+    "$STAGED_PREFIX/node.new.$$" "$STAGED_PREFIX/node" 0 >"$WORK_DIR/node-swap.log" 2>&1; then
+    ui_err "Node.js" "Failed to stage or configure Node.js v${TARGET_NODE_VER}."
+    dump_log_on_error "$WORK_DIR/node-swap.log"
+    exit 1
+  fi
+  ui_ok "Node.js" "v${TARGET_NODE_VER} ready"
+
+  MINIMAL_DEFAULT_SPEC="highest"
+  if [ -z "$DSH_TARGET" ]; then
+    CHANNELS_URL="${DSH_VERIFIED_CHANNELS_URL:-https://raw.githubusercontent.com/$REPO/upstream-notes/VERIFIED_CHANNELS}"
+    CHANNELS_BODY="$(curl -fsSL --connect-timeout 5 --max-time 8 "$CHANNELS_URL" 2>/dev/null || true)"
+    REC_VER="$(printf '%s\n' "$CHANNELS_BODY" | sed -n 's/^DSH_RECOMMENDED=//p' | tr -d '\r' | head -n 1 || true)"
+    if [ -n "$REC_VER" ] && _dsh_semver_parts "$REC_VER" >/dev/null 2>&1; then
+      MINIMAL_DEFAULT_SPEC="$REC_VER"
+    fi
+  fi
+
+  upd_args=()
+  if [ -n "$DSH_TARGET" ]; then
+    if _dsh_semver_parts "$DSH_TARGET" >/dev/null 2>&1; then
+      upd_args+=(-v "$DSH_TARGET")
+    else
+      upd_args+=(-t "$DSH_TARGET")
+    fi
+  fi
+  MINIMAL_INTERACTIVE=0
+  if [ "$INTERACTIVE" = "1" ]; then
+    MINIMAL_INTERACTIVE=1
+  elif [ "$DSH_ASSUME_YES" != "1" ] && [ -z "$DSH_TARGET" ]; then
+    MINIMAL_INTERACTIVE=1
+  fi
+  if [ "$MINIMAL_INTERACTIVE" != "1" ]; then
+    upd_args+=(-y)
+  fi
+
+  if [ "$MINIMAL_INTERACTIVE" = "1" ] && [ ! -t 0 ]; then
+    DSH_BOOTSTRAP_INSTALL=1 DSH_SUBSTAGE=1 \
+      DSH_RUNTIME_DIR="$STAGED_PREFIX" DSH_APP_DIR="$STAGED_PREFIX/app" \
+      DSH_BIN_DIR="$BIN_DIR" DSH_DEFAULT_SPEC="$MINIMAL_DEFAULT_SPEC" \
+      bash "$STAGED_PREFIX/scripts/update.sh" "${upd_args[@]}" < /dev/tty || exit 1
+  else
+    DSH_BOOTSTRAP_INSTALL=1 DSH_SUBSTAGE=1 \
+      DSH_RUNTIME_DIR="$STAGED_PREFIX" DSH_APP_DIR="$STAGED_PREFIX/app" \
+      DSH_BIN_DIR="$BIN_DIR" DSH_DEFAULT_SPEC="$MINIMAL_DEFAULT_SPEC" \
+      bash "$STAGED_PREFIX/scripts/update.sh" "${upd_args[@]}" || exit 1
+  fi
+else
+  if [ -z "$PKG" ]; then
+    ASSET="dsh-termux-runtime.tar.gz"
+    if [ "$RELEASE" = "latest" ]; then
+      URL="https://github.com/$REPO/releases/latest/download/$ASSET"
+    else
+      URL="https://github.com/$REPO/releases/download/$RELEASE/$ASSET"
+    fi
+    DOWNLOADED="$WORK_DIR/$ASSET"
+    ui_step "Download" "$ASSET ($RELEASE)"
+
+    if [ -t 2 ] && [ "${TERM:-}" != "dumb" ]; then
+      if ! download_with_progress "$URL" "$DOWNLOADED"; then
+        ui_err "Download" "Failed to download $ASSET ($RELEASE)"
+        dump_log_on_error "${DOWNLOADED}.err"
+        ui_hint "Check network or tag '$RELEASE', or pass -p <tarball>."
+        exit 1
+      fi
+    else
+      if ! curl -fL --retry 3 --retry-delay 2 --connect-timeout 15 -sS -o "$DOWNLOADED" "$URL" 2>"${DOWNLOADED}.err"; then
+        ui_err "Download" "Failed to download $ASSET ($RELEASE)"
+        dump_log_on_error "${DOWNLOADED}.err"
+        ui_hint "Check network or tag '$RELEASE', or pass -p <tarball>."
+        exit 1
+      fi
+    fi
+
+    FINAL_BYTES="$(file_size_bytes "$DOWNLOADED")"
+    ui_ok "Downloaded" "$ASSET ($(ui_format_mb "$FINAL_BYTES") MB)"
+
+    if [ "$RELEASE" = "latest" ]; then
+      SUMS_URL="https://github.com/$REPO/releases/latest/download/SHA256SUMS"
+    else
+      SUMS_URL="https://github.com/$REPO/releases/download/$RELEASE/SHA256SUMS"
+    fi
+    verify_rc=0
+    install_verify_download_sha256 "$DOWNLOADED" "$ASSET" "$SUMS_URL" "$WORK_DIR" >"$WORK_DIR/verify.log" 2>&1 || verify_rc=$?
+    case "$verify_rc" in
+      0) ui_ok "Verified" "$ASSET (SHA-256 OK)" ;;
+      2) ui_warn "Verify" "SHA256SUMS not published for $RELEASE; skipping checksum check" ;;
+      *)
+        ui_err "Verify" "Checksum verification failed for $ASSET"
+        dump_log_on_error "$WORK_DIR/verify.log"
+        exit 1 ;;
+    esac
+    PKG="$DOWNLOADED"
+  fi
+
+  if [ ! -f "$PKG" ]; then
+    ui_err "Tarball" "Runtime tarball not found: $PKG"
+    ui_hint "Pass a valid file path with -p <tarball>, or omit -p to download from GitHub."
+    exit 1
+  fi
+  PKG="$(cd "$(dirname "$PKG")" && pwd)/$(basename "$PKG")"
+
+  # --- Validate tarball before touching $INSTALL_PREFIX ------------------------
+  TAR_LIST="$WORK_DIR/tar.list"
+  if ! tar -tzf "$PKG" > "$TAR_LIST" 2>"$WORK_DIR/tar.err"; then
+    ui_err "Tarball" "Invalid or corrupted runtime tarball: $(dsh_display_path "$PKG")"
+    dump_log_on_error "$WORK_DIR/tar.err"
+    exit 1
+  fi
+  for req in "lib/common.sh" "node/bin/node" "app/node_modules/@deepseek-ai/dsh/lib/bin.js"; do
+    if ! grep -Eq "^(\./)?${req}$" "$TAR_LIST"; then
+      ui_err "Tarball" "Runtime tarball is missing required entry: $req"
+      exit 1
+    fi
+  done
+
+  # Confirm BEFORE extracting or sourcing any code from the tarball.
+  if ! install_confirm "Install dsh-termux into $(dsh_display_path "$INSTALL_PREFIX")?"; then
+    ui_info "Status" "Aborted by user."
+    exit 1
+  fi
+
+  # --- Extract shared helpers into temp dir (do not touch $INSTALL_PREFIX yet) -
+  mkdir -p "$WORK_DIR/lib" "$STAGED_PREFIX"
+  tar -xzf "$PKG" -C "$WORK_DIR" lib/common.sh
+  # shellcheck source=../lib/common.sh
+  source "$WORK_DIR/lib/common.sh"
+
+  ui_step "Extract" "Unpacking runtime into staging directory ..."
+  if ! tar -xzf "$PKG" -C "$STAGED_PREFIX"; then
+    rm -rf "$STAGED_PREFIX"
+    ui_err "Extract" "Failed to unpack runtime tarball."
+    exit 1
+  fi
+  ui_ok "Extracted" "$(dsh_display_path "$STAGED_PREFIX")"
 fi
-
-# --- Extract shared helpers into temp dir (do not touch $INSTALL_PREFIX yet) -
-mkdir -p "$WORK_DIR/lib"
-tar -xzf "$PKG" -C "$WORK_DIR" lib/common.sh
-# shellcheck source=../lib/common.sh
-source "$WORK_DIR/lib/common.sh"
-
-PREFIX_PARENT="$(dirname "$INSTALL_PREFIX")"
-mkdir -p "$PREFIX_PARENT"
-STAGED_PREFIX="${INSTALL_PREFIX}.new.$$"
-BACKUP_PREFIX="${INSTALL_PREFIX}.old.$$"
-rm -rf "$STAGED_PREFIX" "$BACKUP_PREFIX"
-mkdir -p "$STAGED_PREFIX"
-
-ui_step "Extract" "Unpacking runtime into staging directory ..."
-if ! tar -xzf "$PKG" -C "$STAGED_PREFIX"; then
-  rm -rf "$STAGED_PREFIX"
-  ui_err "Extract" "Failed to unpack runtime tarball."
-  exit 1
-fi
-ui_ok "Extracted" "$(dsh_display_path "$STAGED_PREFIX")"
 
 STAGED_NODE_BIN="$STAGED_PREFIX/node/bin/node"
 STAGED_APP_DIR="$STAGED_PREFIX/app"

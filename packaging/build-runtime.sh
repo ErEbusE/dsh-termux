@@ -56,7 +56,6 @@ SOURCE_TREE="${DSH_SOURCE_TREE:-}"
 NODE_ROOT="$RUNTIME_DIR/node"
 NODE_BIN="$NODE_ROOT/bin/node"
 APP_DIR="$RUNTIME_DIR/app"
-TARBALL="node-v${NODE_VERSION}-linux-arm64"
 
 ARCH="$(uname -m)"
 if [ "$ARCH" != "aarch64" ] && [ "$ARCH" != "arm64" ]; then
@@ -88,16 +87,17 @@ fi
 
 # --- 1. Node ----------------------------------------------------------------
 fetch_node() {
-  local dl_root dl staged="$RUNTIME_DIR/node.new.$$"
+  local dl_root dl archive_name staged="$RUNTIME_DIR/node.new.$$"
   dl_root="${TMPDIR:-$RUNTIME_DIR}"
   mkdir -p "$dl_root" "$RUNTIME_DIR"
   dl="$(mktemp -d "$dl_root/dsh-node-dl.XXXXXXXX")"
+  archive_name="$(dsh_node_archive_name "$NODE_VERSION")"
   echo "==> Downloading & verifying Node.js ${NODE_VERSION} (linux-arm64) ..."
   if ! dsh_download_and_verify_node "$NODE_VERSION" "$dl"; then
     rm -rf "$dl"
     exit 1
   fi
-  if ! dsh_stage_and_swap_node "$dl" "$dl/${TARBALL}.tar.xz" "$NODE_VERSION" "$staged" "$NODE_ROOT" 1; then
+  if ! dsh_stage_and_swap_node "$dl" "$dl/$archive_name" "$NODE_VERSION" "$staged" "$NODE_ROOT" 1; then
     rm -rf "$dl"
     exit 1
   fi
