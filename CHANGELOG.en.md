@@ -5,6 +5,25 @@ dsh-termux cumulative changelog (English mirror of CHANGELOG.md; user-facing pro
 - Top-level bullets under `### Upgrade Notes` are prioritized and highlighted in cross-version summaries.
 -->
 
+## v3.3.0 (2026-12-26)
+
+### Features & Improvements
+
+- **Lightweight online install mode (`install.sh --minimal`)**:
+  - Pass `curl ... | bash -s -- --minimal` to skip the 275 MiB bundled tarball, fetch only the ~61 KB skeleton from GitHub (verified against `SHA256SUMS`), and install Node.js plus the latest verified `@deepseek-ai/dsh` directly via npm without `git`.
+  - Added `--dsh <tag|ver>` to target a specific dist-tag or exact version, and `-i/--interactive` to reuse `dsh update`'s channel selection menu over `/dev/tty` even when piped; honors standard `DSH_NODE_MIRROR` and `npm_config_registry` environment variables.
+  - `patch-check.yml` now publishes `VERIFIED_CHANNELS` to `upstream-notes` after the patch matrix passes, providing a verified default recommendation (falling back to the highest SemVer in npm `dist-tags` if unreachable).
+- **Automatic Node.js `.tar.gz` fallback (zero `xz` dependency)**:
+  - `dsh_download_and_verify_node` automatically falls back to `.tar.gz` (verified against `SHASUMS256.txt`) with a single-line hint when `xz` is absent, benefiting `install.sh --minimal`, `dsh update node`, and `scripts/install-node.sh`.
+- **Bundle `@deepseek-ai/dsh@0.4.0-alpha.2` and tooling cleanup**:
+  - Updated default bundled `dsh` to `0.4.0-alpha.2` (all 17 patch targets and arm64 behavior probes verified, including SQLite FTS5/zstd session full-text search) and aligned `scripts/install-dsh.sh` with the root `DSH_VERSION` source of truth.
+  - Decoupled version files from README demo SVG drift checks in `tests/doc-sync.mjs` so routine version bumps no longer force SVG regeneration.
+
+### Upgrade Notes
+
+- Existing `v3.x` users can run `dsh update patches` to pick up the updated scripts and `.tar.gz` fallback; run `dsh update -t alpha` to upgrade `dsh` to `0.4.0-alpha.2`.
+- The default prebuilt installer remains recommended for low-RAM devices and offline installs; `--minimal` runs `npm install` on-device and works best with 8GB+ RAM.
+
 ## v3.2.0 (2026-12-26)
 
 ### Features

@@ -50,13 +50,13 @@
     <g class="s2">
       <text x="38.6" y="243.5" fill="#7aaaff" xml:space="preserve">·</text>
       <text x="63.5" y="243.5" fill="#81858c" xml:space="preserve">Target     </text>
-      <text x="163.1" y="243.5" fill="#cfd3d6" xml:space="preserve">@deepseek-ai/dsh@0.4.0-alpha.1</text>
+      <text x="163.1" y="243.5" fill="#cfd3d6" xml:space="preserve">@deepseek-ai/dsh@0.4.0-alpha.2</text>
       <text x="38.6" y="263.0" fill="#7aaaff" xml:space="preserve">·</text>
       <text x="63.5" y="263.0" fill="#81858c" xml:space="preserve">Auto-yes   </text>
-      <text x="163.1" y="263.0" fill="#81858c" xml:space="preserve">Install @deepseek-ai/dsh@0.4.0-alpha.1?</text>
+      <text x="163.1" y="263.0" fill="#81858c" xml:space="preserve">Install @deepseek-ai/dsh@0.4.0-alpha.2?</text>
       <text x="38.6" y="282.5" fill="#41c977" xml:space="preserve">✓</text>
       <text x="63.5" y="282.5" fill="#cfd3d6" xml:space="preserve">Installed  </text>
-      <text x="163.1" y="282.5" fill="#f9fafb" xml:space="preserve">@deepseek-ai/dsh@0.4.0-alpha.1 (1s)</text>
+      <text x="163.1" y="282.5" fill="#f9fafb" xml:space="preserve">@deepseek-ai/dsh@0.4.0-alpha.2 (0s)</text>
     </g>
     <g class="s3">
       <text x="22.0" y="204.5" fill="#cfd3d6" xml:space="preserve">24.0)</text>
@@ -108,7 +108,7 @@
       <line x1="174.7" y1="387.5" x2="174.7" y2="460.5" stroke="#61666b" stroke-width="1.2"/>
       <text x="196.3" y="399.5" fill="#f9fafb" font-weight="700" xml:space="preserve">DeepSeek Harness</text>
       <text x="345.7" y="399.5" fill="#7aaaff" xml:space="preserve">v3.2.0</text>
-      <text x="196.3" y="419.0" fill="#f9fafb" xml:space="preserve">dsh 0.3.0-rc.4 -&gt; 0.4.0-alpha.1</text>
+      <text x="196.3" y="419.0" fill="#f9fafb" xml:space="preserve">dsh 0.3.0-rc.4 -&gt; 0.4.0-alpha.2</text>
       <text x="196.3" y="438.5" fill="#cfd3d6" xml:space="preserve">Node v24.24.0 · Termux arm64</text>
       <text x="196.3" y="458.0" fill="#81858c" xml:space="preserve">Agent = Model + Harness</text>
       <text x="38.6" y="497.0" fill="#81858c" xml:space="preserve">To start:</text>
@@ -118,8 +118,8 @@
       <text x="246.1" y="555.5" fill="#81858c" xml:space="preserve"># launch local Web UI</text>
       <text x="38.6" y="594.5" fill="#81858c" xml:space="preserve">Note: restart any running &#x27;dsh web&#x27; to use the new version.</text>
       <text x="30.3" y="633.5" fill="#5686fe" xml:space="preserve">▸</text>
-      <text x="46.9" y="633.5" fill="#f9fafb" font-weight="700" xml:space="preserve">What&#x27;s New · @deepseek-ai/dsh (0.3.0-rc.4 -&gt; 0.4.0-alpha.1)</text>
-      <text x="30.3" y="653.0" fill="#7aaaff" xml:space="preserve">v0.4.0-alpha.1</text>
+      <text x="46.9" y="633.5" fill="#f9fafb" font-weight="700" xml:space="preserve">What&#x27;s New · @deepseek-ai/dsh (0.3.0-rc.4 -&gt; 0.4.0-alpha.2)</text>
+      <text x="30.3" y="653.0" fill="#7aaaff" xml:space="preserve">v0.4.0-alpha.2</text>
       <text x="163.1" y="653.0" fill="#81858c" xml:space="preserve">2026-12-23</text>
       <text x="30.3" y="672.5" fill="#5686fe" xml:space="preserve">•</text>
       <text x="46.9" y="672.5" fill="#f9fafb" xml:space="preserve">Add per-task auxiliary model configuration.</text>
@@ -137,7 +137,7 @@
       <text x="46.9" y="809.0" fill="#81858c" xml:space="preserve">Full:</text>
       <text x="96.7" y="809.0" fill="#7aaaff" xml:space="preserve">dsh update notes dsh</text>
       <text x="46.9" y="828.5" fill="#7aaaff" text-decoration="underline" xml:space="preserve">https://github.com/deepseek-ai/deepseek-harness/compare/dsh</text>
-      <text x="22.0" y="848.0" fill="#7aaaff" text-decoration="underline" xml:space="preserve">-v0.3.0-rc.4...dsh-v0.4.0-alpha.1</text>
+      <text x="22.0" y="848.0" fill="#7aaaff" text-decoration="underline" xml:space="preserve">-v0.3.0-rc.4...dsh-v0.4.0-alpha.2</text>
     </g>
   </g>
 </svg>

@@ -6,8 +6,8 @@
         "en": "85ae1a52707e"
       },
       "01:Quick Install": {
-        "zh": "c25a5ac98560",
-        "en": "79c6cb98d6ef"
+        "zh": "9920d1a4905c",
+        "en": "f062ea41d741"
       },
       "02:Updating": {
         "zh": "1c72dfb1920e",
@@ -30,6 +30,10 @@
       "00:_preamble": {
         "zh": "deee7fc38c8d",
         "en": "deee7fc38c8d"
+      },
+      "v3.3.0": {
+        "zh": "7fd0eb965dc8",
+        "en": "8b07570b1085"
       },
       "v3.2.0": {
         "zh": "6915c9ecdd35",
@@ -88,13 +92,12 @@
   "assets": {
     "sources": {
       "generatePy": "4766b524624c",
-      "versions": "78ffff7eea12",
       "uiEmbed": "5188b13bb171",
       "updateHelp": "40658a5aa6f1"
     },
     "svgs": {
-      "assets/demo-install.svg": "7e4719945d39",
-      "assets/demo-update.svg": "e78e595bd324",
+      "assets/demo-install.svg": "0fda621cd292",
+      "assets/demo-update.svg": "f779973a8a3d",
       "assets/demo-help.svg": "f84a05d4cd8b"
     }
   }

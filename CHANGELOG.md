@@ -6,6 +6,25 @@ dsh-termux 累积更新日志（单一事实源，面向用户精简撰写；底
 - 推送 `release` 分支或手动触发 `release.yml` 时，CI 自动截取对应 `v<VERSION>` 区块作为 GitHub Release 正文。
 -->
 
+## v3.3.0 (2026-12-26)
+
+### 新特性与改进
+
+- **最小在线安装模式（`install.sh --minimal`）**：
+  - 支持 `curl ... | bash -s -- --minimal` 跳过 275 MiB 预构建全量包，仅从 GitHub 拉取约 61 KB 骨架（经 `SHA256SUMS` 校验），在线装配 Node.js 与最新已验证版 `@deepseek-ai/dsh`，无需 `git`。
+  - 支持 `--dsh <tag|ver>` 指定目标通道或精确版本，以及 `-i/--interactive` 在管道调用下通过 `/dev/tty` 直接复用 `dsh update` 的通道选择菜单；原生兼容标准镜像环境变量 `DSH_NODE_MIRROR` 与 `npm_config_registry`。
+  - `patch-check.yml` 补丁矩阵通过后自动在 `upstream-notes` 同步 `VERIFIED_CHANNELS` 推荐版本清单（拉取失败自动回退至 npm `dist-tags` 最高版本）。
+- **Node.js `.tar.gz` 自动回退（零新增 `xz` 依赖）**：
+  - `dsh_download_and_verify_node` 在未安装 `xz-utils` 时自动回退下载 `.tar.gz` 并校验 `SHASUMS256.txt`，同时输出单行轻提示；`install.sh --minimal`、`dsh update node` 与 `scripts/install-node.sh` 均受益。
+- **内置上游版本同步至 `@deepseek-ai/dsh@0.4.0-alpha.2` 与工程解耦**：
+  - 默认内置 `dsh` 升级至 `0.4.0-alpha.2`（全 17 个补丁目标与真机探针通过，含新增会话全文搜索 SQLite FTS5/zstd 实测兼容），并统一 `scripts/install-dsh.sh` 读取根目录 `DSH_VERSION`。
+  - 解耦 `tests/doc-sync.mjs` 中版本号文件与 README 演示 SVG 的强绑定，日常版本同步不再被迫重绘演示图。
+
+### 升级提示
+
+- 已有 `v3.x` 用户运行 `dsh update patches` 即可同步新脚本与 `.tar.gz` 回退支持；如需更新上游 `dsh` 到 `0.4.0-alpha.2`，运行 `dsh update -t alpha`。
+- 预构建一键安装（默认）仍最适合低内存设备与离线场景；`--minimal` 需端侧 `npm install`，建议 8GB+ 内存设备使用。
+
 ## v3.2.0 (2026-12-26)
 
 ### 新特性
