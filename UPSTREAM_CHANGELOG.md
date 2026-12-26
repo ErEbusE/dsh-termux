@@ -1,5 +1,38 @@
 <!-- Auto-generated from deepseek-ai/deepseek-harness GitHub Releases by packaging/sync-upstream-changelog.mjs (zh). -->
 
+## v0.4.0-alpha.2 (2026-12-26)
+
+### 新增功能
+
+- 新增会话全文搜索：侧边栏可搜索会话标题、正文、思考和工具调用内容，并接入模型搜索工具。
+
+### 体验优化
+
+- 改善长会话界面在滚动、输入、输出、切换时的流畅度。
+- 改善插件与连接器推荐卡布局、间距、图标和异常处理。
+- 聊天文本引用优化引用检测机制，保留正文的 Markdown 格式。
+- 新会话沿用智能体团队协作开关状态。
+
+### 问题修复
+
+- 修复 Fork 子代理未包含当次轮次上下文的问题。
+- 修复 DeepSeek 模型低像素预算下图片缩小造成不必要的画质损失的问题。
+- 修复 Windows CUA 在多显示器缩放比例不同时点击和拖拽位置偏移的问题。
+- 修复在自定义 MCP 服务器页面保存密钥后「测试连接」一直不可用、需切换页面才能恢复的问题。
+- 修复 Windows 版 Python SDK 运行时从非系统盘启动时找不到内置原生模块的问题。
+- 修复查看智能体工具摘要把根智能体计入子智能体数量的问题。
+
+### 其他变更
+
+- 调整上下文压缩机制：推迟压缩时机并在压缩时直接生成摘要并完整保留工具结果，自定义配置需按升级指南检查。
+- 同步 Cordis 上游 Fiber 任务能力：`Fiber` 新增 `signal` 与 `task()`，用于在卸载时中止并等待异步任务完成。
+- Computer Use 操作说明改为按需通过 `cua` 技能加载，减少系统提示词长度和上下文开销。
+- PTC 运行时统一使用 `scoped-repl` 执行模式，弃用其他模式配置选项，自定义配置需按升级指南迁移。
+- 使用 `agents.create` 代替 `AgentLoop.create` 创建 Agent，请按升级指南迁移。
+- 拆分 Forge 服务为 `status`、`actions`、`code`、`review`、`discussion`、`viewer` 六个子服务，请按升级指南迁移。
+- 支持删除指定 Workspace 所有会话接口，`workspace/session-stop` 参数调整，请按升级指南迁移。
+- 默认 TypeScript 编译器调整为 7.1，TypeScript 6 作为旧版回退选项。
+
 ## v0.4.0-alpha.1 (2026-12-23)
 
 ### 新增功能

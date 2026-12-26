@@ -1,5 +1,38 @@
 <!-- Auto-generated from deepseek-ai/deepseek-harness GitHub Releases by packaging/sync-upstream-changelog.mjs (en). -->
 
+## v0.4.0-alpha.2 (2026-12-26)
+
+### New Features
+
+- Add session full-text search: the sidebar now searches session titles, message text, thinking, and tool calls, and the model search tools use the same index.
+
+### Improvements
+
+- Improve responsiveness in long conversations while scrolling, typing, streaming, and switching.
+- Improve the layout, spacing, icons, and error handling of plugin and connector recommendation cards.
+- Improve chat text quoting: refine quote detection and preserve Markdown formatting in quoted content.
+- New sessions inherit the agent team toggle state.
+
+### Bug Fixes
+
+- Fix forked subagents missing context from the current turn.
+- Fix unnecessary image quality loss from downscaling under the DeepSeek low pixel budget.
+- Fix Windows CUA clicks and drags being offset when monitors use different display scaling.
+- Fix the Test connection button staying disabled after saving a secret on a custom MCP server page until you switch pages.
+- Fix the Windows Python SDK runtime failing to find bundled native modules when launched from a non-system drive.
+- Fix the view agents tool summary counting the root agent as a subagent.
+
+### Chores
+
+- Adjust context compaction: compaction now happens later and generates summaries directly while keeping tool results intact; check custom configs against the upgrade guide.
+- Sync upstream Cordis fiber task support: `Fiber` now exposes `signal` and `task()` to abort and await async work during unload.
+- Computer Use instructions now load on demand through the `cua` skill, reducing system prompt length and context overhead.
+- Standardize the PTC runtime on `scoped-repl`, deprecate other execution-mode options, and follow the upgrade guide to migrate custom configs.
+- Use `agents.create` instead of `AgentLoop.create` to create agents; see the upgrade guide for migration.
+- Split the Forge service into six sub-services (`status`, `actions`, `code`, `review`, `discussion`, `viewer`); see the upgrade guide for migration.
+- Add an API to delete all sessions in a specified Workspace, and update the `workspace/session-stop` parameters; see the upgrade guide for migration.
+- TypeScript 7.1 is now the default compiler, with TypeScript 6 available as the legacy fallback.
+
 ## v0.4.0-alpha.1 (2026-12-23)
 
 ### New Features
