@@ -447,6 +447,24 @@ BIN_DIR="$(strip_trailing_slashes "$BIN_DIR")"
 validate_install_path "--prefix" "$INSTALL_PREFIX" 1
 validate_install_path "--bin" "$BIN_DIR" 0
 
+# --prefix is replaced as a whole, even for piped installs with auto-yes.
+check_install_target() {
+  local dir="$1" entries
+  if [ ! -L "$dir" ]; then
+    [ -e "$dir" ] || return 0
+    if [ -d "$dir" ]; then
+      if [ -f "$dir/lib/common.sh" ] && [ -f "$dir/scripts/update.sh" ] &&
+         [ -f "$dir/app/node_modules/@deepseek-ai/dsh/lib/bin.js" ]; then
+        return 0
+      fi
+      if entries="$(ls -Ab -- "$dir")" && [ -z "$entries" ]; then return 0; fi
+    fi
+  fi
+  ui_err "Install" "Refusing to replace $dir. Choose a dedicated, empty --prefix directory."
+  exit 1
+}
+check_install_target "$INSTALL_PREFIX"
+
 # Standalone confirmation prompt used BEFORE extracting/sourcing lib/common.sh.
 install_confirm() {
   local prompt="$1" default="${2:-yes}" ans hint="Y/n"
@@ -478,6 +496,8 @@ install_confirm() {
 # --- Unified temp workspace & cursor cleanup ---------------------------------
 WORK_DIR=""
 STAGED_PREFIX=""
+SWAP_DIR=""
+SWAP_PENDING=0
 DOWNLOAD_CURL_PID=""
 CURSOR_HIDDEN=0
 
@@ -491,9 +511,21 @@ cleanup() {
     printf '\033[?25h' >&2 2>/dev/null || true
     CURSOR_HIDDEN=0
   fi
-  if [ -n "${STAGED_PREFIX:-}" ] && [ -d "$STAGED_PREFIX" ]; then
-    rm -rf "$STAGED_PREFIX"
-    STAGED_PREFIX=""
+  if [ "$SWAP_PENDING" = 1 ]; then
+    if [ ! -e "$STAGED_PREFIX" ]; then
+      mv -T "$INSTALL_PREFIX" "$STAGED_PREFIX" || ui_err "Install" "Cannot move failed runtime out of $INSTALL_PREFIX."
+    fi
+    if [ -d "$BACKUP_PREFIX" ]; then
+      if [ ! -e "$INSTALL_PREFIX" ] && mv -T "$BACKUP_PREFIX" "$INSTALL_PREFIX"; then
+        ui_info "Install" "Restored previous installation."
+      else
+        ui_err "Install" "Restore the previous installation manually from $BACKUP_PREFIX."
+      fi
+    fi
+  fi
+  if [ -n "$SWAP_DIR" ]; then
+    rm -rf "$SWAP_DIR/new"
+    rmdir "$SWAP_DIR" 2>/dev/null || true
   fi
   if [ -n "${WORK_DIR:-}" ] && [ -d "$WORK_DIR" ]; then
     rm -rf "$WORK_DIR"
@@ -747,9 +779,9 @@ WORK_DIR="$(mktemp -d "$DL_BASE/dsh-install.XXXXXXXX")"
 
 PREFIX_PARENT="$(dirname "$INSTALL_PREFIX")"
 mkdir -p "$PREFIX_PARENT"
-STAGED_PREFIX="${INSTALL_PREFIX}.new.$$"
-BACKUP_PREFIX="${INSTALL_PREFIX}.old.$$"
-rm -rf "$STAGED_PREFIX" "$BACKUP_PREFIX"
+SWAP_DIR="$(mktemp -d "$PREFIX_PARENT/.dsh-install.XXXXXXXX")"
+STAGED_PREFIX="$SWAP_DIR/new"
+BACKUP_PREFIX="$SWAP_DIR/old"
 
 if [ "$MINIMAL" = "1" ]; then
   if [ "$INTERACTIVE" = "1" ] && [ ! -t 0 ] && [ ! -r /dev/tty ]; then
@@ -983,7 +1015,6 @@ else
 
   ui_step "Extract" "Unpacking runtime into staging directory ..."
   if ! tar -xzf "$PKG" -C "$STAGED_PREFIX"; then
-    rm -rf "$STAGED_PREFIX"
     ui_err "Extract" "Failed to unpack runtime tarball."
     exit 1
   fi
@@ -995,12 +1026,10 @@ STAGED_APP_DIR="$STAGED_PREFIX/app"
 STAGED_DSH_BIN="$STAGED_APP_DIR/node_modules/@deepseek-ai/dsh/lib/bin.js"
 
 if [ ! -x "$STAGED_NODE_BIN" ]; then
-  rm -rf "$STAGED_PREFIX"
   ui_err "Runtime" "Missing node binary in archive: node/bin/node"
   exit 1
 fi
 if [ ! -f "$STAGED_DSH_BIN" ]; then
-  rm -rf "$STAGED_PREFIX"
   ui_err "Runtime" "Missing dsh entry in archive: app/node_modules/@deepseek-ai/dsh/lib/bin.js"
   exit 1
 fi
@@ -1008,34 +1037,28 @@ fi
 # --- Configure direct-exec ELF interpreters before swapping into $INSTALL_PREFIX
 ui_step "Runtime" "Configuring glibc direct-exec & launcher..."
 if ! configure_glibc_node "$STAGED_NODE_BIN" >"$WORK_DIR/runtime.log" 2>&1; then
-  rm -rf "$STAGED_PREFIX"
   ui_err "Runtime" "Failed to configure glibc Node for direct exec."
   dump_log_on_error "$WORK_DIR/runtime.log"
   exit 1
 fi
 if ! configure_glibc_app_binaries "$STAGED_APP_DIR" >"$WORK_DIR/app-elf.log" 2>&1; then
-  rm -rf "$STAGED_PREFIX"
   ui_err "Runtime" "Failed to configure bundled glibc ELFs."
   dump_log_on_error "$WORK_DIR/app-elf.log"
   exit 1
 fi
 
-if [ -e "$INSTALL_PREFIX" ] || [ -L "$INSTALL_PREFIX" ]; then
-  if ! mv "$INSTALL_PREFIX" "$BACKUP_PREFIX"; then
-    rm -rf "$STAGED_PREFIX"
+check_install_target "$INSTALL_PREFIX"
+SWAP_PENDING=1
+if [ -e "$INSTALL_PREFIX" ]; then
+  if ! mv -T "$INSTALL_PREFIX" "$BACKUP_PREFIX"; then
     ui_err "Install" "Failed to back up existing $(dsh_display_path "$INSTALL_PREFIX")."
     exit 1
   fi
 fi
-if ! mv "$STAGED_PREFIX" "$INSTALL_PREFIX"; then
-  if [ -e "$BACKUP_PREFIX" ] || [ -L "$BACKUP_PREFIX" ]; then
-    mv "$BACKUP_PREFIX" "$INSTALL_PREFIX" 2>/dev/null || true
-  fi
-  rm -rf "$STAGED_PREFIX"
-  ui_err "Install" "Failed to swap runtime into $(dsh_display_path "$INSTALL_PREFIX") (rolled back)."
+if ! mv -T "$STAGED_PREFIX" "$INSTALL_PREFIX"; then
+  ui_err "Install" "Failed to swap runtime into $(dsh_display_path "$INSTALL_PREFIX")."
   exit 1
 fi
-rm -rf "$BACKUP_PREFIX"
 
 NODE_BIN="$INSTALL_PREFIX/node/bin/node"
 APP_DIR="$INSTALL_PREFIX/app"
@@ -1047,6 +1070,14 @@ source "$INSTALL_PREFIX/lib/common.sh"
 
 WRAPPER="$INSTALL_PREFIX/bin/dsh"
 write_dsh_wrapper "$WRAPPER" "$NODE_BIN" "$DSH_BIN" "$INSTALL_PREFIX/scripts/update.sh" "$BIN_DIR"
+if ! DSH_VER="$(bash "$WRAPPER" --version 2>"$WORK_DIR/launcher.log" | tr -d '\r')" ||
+   [[ -z "${DSH_VER//[[:space:]]/}" || "$DSH_VER" = unknown ]]; then
+  ui_err "Launcher" "dsh --version failed; installation aborted."
+  dump_log_on_error "$WORK_DIR/launcher.log"
+  exit 1
+fi
+SWAP_PENDING=0
+rm -rf "$BACKUP_PREFIX"
 ui_ok "Launcher" "$(dsh_display_path "$WRAPPER") (+ dsh-open)"
 
 # --- Symlink -----------------------------------------------------------------
@@ -1121,10 +1152,9 @@ else
   fi
 fi
 
-# --- Self-check & Completion screen ------------------------------------------
+# --- Completion screen ------------------------------------------------------
 PROJ_VER="$(tr -d '[:space:]' < "$INSTALL_PREFIX/VERSION" 2>/dev/null || echo unknown)"
 NODE_VER="$(run_glibc_node "$NODE_BIN" --version 2>/dev/null | tr -d '\r' || echo unknown)"
-DSH_VER="$(bash "$WRAPPER" --version 2>/dev/null | tr -d '\r' || echo unknown)"
 
 print_completion() {
   printf '\n'

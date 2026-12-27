@@ -70,6 +70,36 @@ if grep -q '\*-runtime\.tar\.gz' "$REPO/packaging/install.sh"; then
 fi
 echo "OK: packaging/install.sh CLI contract (no silent PWD tarball hijack)"
 
+# A prefix names the entire tree the installer may replace, not a shared parent.
+mock_install() {
+  PATH="$M_TOOLS:$PATH" HOME="$TMP/guard-home" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+    bash "$REPO/packaging/install.sh" --bin "$TMP/guard-bin" --no-modify-path "$@" </dev/null >"$TMP/install-log" 2>&1
+}
+mkdir -p "$TMP/guard-home" "$TMP/shared" "$TMP/empty"
+printf 'keep\n' > "$TMP/shared/.hidden"
+ln -s "$TMP/empty" "$TMP/alias"
+printf '#!/bin/sh\nexit 1\n' > "$M_TOOLS/curl"
+chmod +x "$M_TOOLS/curl"
+for dst in shared alias shared/.hidden; do
+  if mock_install --prefix "$TMP/$dst" -p "$M_TAR"; then fail "replaced unrelated $dst"; fi
+  grep -q 'dedicated' "$TMP/install-log" || fail "missing prefix guidance"
+done
+if mock_install -y --minimal --prefix "$TMP/shared"; then fail "minimal accepted shared prefix"; fi
+grep -q 'dedicated' "$TMP/install-log" || fail "minimal did not reject prefix before download"
+grep -qx keep "$TMP/shared/.hidden" || fail "unrelated data lost"
+[ -L "$TMP/alias" ] || fail "prefix symlink replaced"
+mock_install -p "$M_TAR" --prefix "$TMP/empty"
+cp -R "$M_STAGE" "$TMP/broken"
+printf '#!/bin/sh\nif [ "$1" = --version ]; then echo v24.99.0; else echo broken-cli >&2; exit 31; fi\n' > "$TMP/broken/node/bin/node"
+tar -czf "$TMP/broken.tgz" -C "$TMP/broken" lib node app scripts VERSION
+for dst in empty fresh; do
+  if mock_install -p "$TMP/broken.tgz" --prefix "$TMP/$dst"; then fail "accepted broken dsh"; fi
+  grep -q 'broken-cli' "$TMP/install-log" || fail "missing launcher error"
+done
+[ ! -e "$TMP/fresh" ] || fail "left a broken new runtime"
+[ "$(bash "$TMP/guard-bin/dsh" --version)" = 0.3.0-test ] || fail "old launcher not restored"
+rm "$M_TOOLS/curl"
+
 # --- 10. Isolated offline mock end-to-end test of packaging/install.sh -------
 M_HOME="$TMP/mock-home"
 M_HOME2="$TMP/mock-home-nomod"

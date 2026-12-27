@@ -179,5 +179,6 @@ if grep -q 'exec grun' "$T/prefix/dsh-termux/bin/dsh"; then
   exit 1
 fi
 test -L "$T/bin2/dsh"
+HOME="$T/home" bash "$T/bin2/dsh" --version
 grep -q "# dsh-termux" "$T/home/.bashrc"
 echo "OK: installer smoke passed"
