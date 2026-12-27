@@ -42,7 +42,7 @@ esac
 if [ "$phase" = stage ]; then
   cp packaging/install.sh "$RT/install.sh"
   mkdir -p "$RT/lib" "$RT/scripts"
-  cp lib/common.sh lib/patches.sh lib/changelog.mjs "$RT/lib/"
+  cp lib/common.sh lib/patches.sh lib/update-help.sh lib/changelog.mjs "$RT/lib/"
   cp scripts/update.sh "$RT/scripts/"
   rm -rf "$RT/patches"
   cp -R patches "$RT/patches"
@@ -111,6 +111,7 @@ if [ "$phase" = verify ]; then
     install.sh
     lib/common.sh
     lib/patches.sh
+    lib/update-help.sh
     lib/changelog.mjs
     scripts/update.sh
     patches/apply.mjs
@@ -166,6 +167,7 @@ test -f "$T/prefix/dsh-termux/app/node_modules/@deepseek-ai/dsh/lib/bin.js"
 test -f "$T/prefix/dsh-termux/install.sh"
 test -f "$T/prefix/dsh-termux/lib/common.sh"
 test -f "$T/prefix/dsh-termux/lib/patches.sh"
+test -f "$T/prefix/dsh-termux/lib/update-help.sh"
 test -f "$T/prefix/dsh-termux/lib/changelog.mjs"
 test -f "$T/prefix/dsh-termux/scripts/update.sh"
 test -f "$T/prefix/dsh-termux/NODE_VERSION"

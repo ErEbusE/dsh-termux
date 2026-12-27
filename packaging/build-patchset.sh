@@ -50,7 +50,7 @@ done
 
 ROOT="$(cd "$ROOT" && pwd)" || fail "source root not found"
 members=(
-  lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh
+  lib/common.sh lib/patches.sh lib/update-help.sh lib/changelog.mjs scripts/update.sh
   patches/apply.mjs patches/rules.mjs patches/compat-v2.patch
   VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
 )

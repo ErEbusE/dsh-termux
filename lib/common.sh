@@ -1483,23 +1483,15 @@ dsh_atomic_install_dir() {
 # Atomically installs the runtime machinery (lib/, scripts/update.sh, patches/,
 # VERSION, optional NODE_VERSION) from <stage_dir> into <target_dir>.
 dsh_install_machinery() {
-  local stage="$1" target="$2"
+  local stage="$1" target="$2" f
   mkdir -p "$target/lib" "$target/scripts" || return 1
-  dsh_atomic_install_file "$stage/lib/common.sh" "$target/lib/common.sh" || return 1
-  dsh_atomic_install_file "$stage/lib/patches.sh" "$target/lib/patches.sh" || return 1
-  if [ -f "$stage/lib/changelog.mjs" ]; then
-    dsh_atomic_install_file "$stage/lib/changelog.mjs" "$target/lib/changelog.mjs" || return 1
-  fi
-  dsh_atomic_install_file "$stage/scripts/update.sh" "$target/scripts/update.sh" || return 1
+  for f in lib/common.sh lib/patches.sh scripts/update.sh; do
+    dsh_atomic_install_file "$stage/$f" "$target/$f" || return 1
+  done
+  for f in lib/update-help.sh lib/changelog.mjs NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
+    [ -f "$stage/$f" ] || continue
+    dsh_atomic_install_file "$stage/$f" "$target/$f" || return 1
+  done
   dsh_atomic_install_dir "$stage/patches" "$target/patches" || return 1
-  dsh_atomic_install_file "$stage/VERSION" "$target/VERSION" || return 1
-  if [ -f "$stage/NODE_VERSION" ]; then
-    dsh_atomic_install_file "$stage/NODE_VERSION" "$target/NODE_VERSION" || return 1
-  fi
-  if [ -f "$stage/CHANGELOG.md" ]; then
-    dsh_atomic_install_file "$stage/CHANGELOG.md" "$target/CHANGELOG.md" || return 1
-  fi
-  if [ -f "$stage/CHANGELOG.en.md" ]; then
-    dsh_atomic_install_file "$stage/CHANGELOG.en.md" "$target/CHANGELOG.en.md" || return 1
-  fi
+  dsh_atomic_install_file "$stage/VERSION" "$target/VERSION"
 }

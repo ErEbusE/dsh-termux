@@ -565,6 +565,7 @@ grep -qF 'xz not found; using .tar.gz fallback' <<< "$min_out" \
 grep -qF 'dsh-termux-mock-minimal' "$MIN_PREFIX/app/node_modules/@deepseek-ai/dsh-mock/lib/index.js" \
   || fail "minimal did not apply patch set"
 [ -x "$MIN_PREFIX/bin/dsh" ] && [ -L "$MIN_USER_BIN/dsh" ] || fail "minimal did not wire launcher/symlink"
+cmp "$REPO/lib/update-help.sh" "$MIN_PREFIX/lib/update-help.sh" || fail "minimal lost help renderer"
 [ -f "$MIN_PREFIX/.update-check" ] || fail "minimal did not seed .update-check snapshot"
 
 # (b) --minimal with --dsh latest overrides VERIFIED_CHANNELS

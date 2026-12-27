@@ -164,7 +164,7 @@ echo "OK: updater help sentinels & flags"
 
 # 6. Patch-set packer members (packaging/build-patchset.sh --list) & Node tooling syntax
 list_out="$(bash packaging/build-patchset.sh --list)"
-for m in lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION DSH_VERSION CHANGELOG.md CHANGELOG.en.md; do
+for m in lib/common.sh lib/patches.sh lib/update-help.sh lib/changelog.mjs scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION DSH_VERSION CHANGELOG.md CHANGELOG.en.md; do
   grep -qx "$m" <<< "$list_out" || { echo "FAIL: $m missing from build-patchset.sh --list" >&2; exit 1; }
 done
 for js in lib/changelog.mjs packaging/sync-upstream-changelog.mjs tests/doc-sync.mjs; do
