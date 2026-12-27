@@ -63,6 +63,11 @@ if grep -qE '_wrapper-check.*&($|[[:space:]])' "$WDIR/dsh-up"; then
   fail "wrapper _wrapper-check must run synchronously without background &"
 fi
 
+printf '%s\n' 'printf "%s" "$DSH_WEB_PORT"' > "$WDIR/show-port.sh"
+DSH_WRAPPER_WEB_PORT=3180 write_dsh_wrapper "$WDIR/dsh-staging" /fake/node /fake/bin.js "$WDIR/show-port.sh"
+[ "$(DSH_WEB_PORT='' bash "$WDIR/dsh-staging" update)" = 3180 ] || fail "wrong default staging port"
+[ "$(DSH_WEB_PORT=4180 bash "$WDIR/dsh-staging" update)" = 4180 ] || fail "ignored staging port override"
+
 # Custom install paths must be forwarded to the updater (ignoring conflicting env).
 mkdir -p "$WDIR/custom-rt/bin" "$WDIR/custom-bin"
 printf '%s\n' '#!/bin/sh' 'printf "RT=%s APP=%s BIN=%s ARGS=%s\n" "${DSH_RUNTIME_DIR:-}" "${DSH_APP_DIR:-}" "${DSH_BIN_DIR:-}" "$*"' > "$WDIR/fake-env-updater.sh"

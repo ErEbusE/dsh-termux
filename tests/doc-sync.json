@@ -86,7 +86,7 @@
       "configure_glibc_app_binaries": "5831ea7b8412",
       "run_glibc_node": "1d1c9571c411",
       "write_dsh_opener": "37c76b607784",
-      "write_dsh_wrapper": "a272b75a00c2"
+      "write_dsh_wrapper": "75c63055173e"
     }
   },
   "assets": {

@@ -891,7 +891,7 @@ DSH_WRAPPER_UPDATE
       printf '    export DSH_CMD_NAME="%s"\n' "$DSH_WRAPPER_CMD_NAME" >> "$wrapper"
     fi
     if [ -n "${DSH_WRAPPER_WEB_PORT:-}" ]; then
-      printf '    export DSH_WEB_PORT="\${DSH_WEB_PORT:-%s}"\n' "$DSH_WRAPPER_WEB_PORT" >> "$wrapper"
+      printf '    export DSH_WEB_PORT="${DSH_WEB_PORT:-%s}"\n' "$DSH_WRAPPER_WEB_PORT" >> "$wrapper"
     fi
     cat >> "$wrapper" << DSH_WRAPPER_UPDATE_EXEC
     exec bash "${updater}" "\$@"
