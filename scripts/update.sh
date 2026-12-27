@@ -1395,14 +1395,15 @@ cmd_check() {
 
 # --- Subcommand: patches -----------------------------------------------------
 
-_apply_refreshed_patch_set() {
+_apply_staged_patch_set() (
+  local stage="$1"
   # shellcheck disable=SC1091
-  source "$RUNTIME_DIR/lib/common.sh" || return 1
+  source "$stage/lib/common.sh" || return 1
   # shellcheck disable=SC1091
-  source "$RUNTIME_DIR/lib/patches.sh" || return 1
-  dsh_apply_patch_set "$APP_DIR" "$RUNTIME_DIR/patches" || return 1
-  configure_glibc_app_binaries "$APP_DIR" || return 1
-}
+  source "$stage/lib/patches.sh" || return 1
+  dsh_apply_patch_set "$APP_DIR" "$stage/patches" || return 1
+  configure_glibc_app_binaries "$APP_DIR"
+)
 
 cmd_patches() {
   ui_header "Patch Set Updater"
@@ -1448,11 +1449,8 @@ cmd_patches() {
     return 0
   fi
 
-  install_machinery_from_stage "$stage"
-  ui_ok "Machinery" "v${old_ver} -> v${new_ver}"
-
   if ! run_with_spinner "Applying refreshed patch set..." "$work/apply.log" \
-    _apply_refreshed_patch_set; then
+    _apply_staged_patch_set "$stage"; then
     ui_err "Patches" "Failed to apply refreshed patch set."
     dump_log_on_error "$work/apply.log"
     if grep -qF 'appears already patched without a matching manifest' "$work/apply.log" 2>/dev/null; then
@@ -1465,7 +1463,9 @@ cmd_patches() {
   patch_summary="$(dsh_summarize_patch_log "$work/apply.log")"
   ui_ok "Patches" "$patch_summary"
 
-  # Reload common.sh in parent shell so TTY rewrite_launcher uses new templates.
+  # The installed signature is what allows the next run to skip reapplying.
+  install_machinery_from_stage "$stage"
+  ui_ok "Machinery" "v${old_ver} -> v${new_ver}"
   # shellcheck disable=SC1091
   source "$RUNTIME_DIR/lib/common.sh"
   rewrite_launcher

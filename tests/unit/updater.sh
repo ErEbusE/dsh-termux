@@ -487,6 +487,15 @@ bad_patch_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
 if grep -qF 'Patch set refreshed' <<< "$bad_patch_out"; then
   fail "update.sh patches printed 'Patch set refreshed' on failure: $bad_patch_out"
 fi
+for rel in VERSION lib/common.sh scripts/update.sh patches/rules.mjs app/.dsh-termux-patches/manifest.json app/node_modules/@deepseek-ai/dsh-mock/lib/index.js; do
+  cmp "$U_RT/$rel" "$FAIL_PATCH_RT/$rel" || fail "failed patch changed $rel"
+done
+if PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$FAIL_PATCH_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$FAIL_PATCH_RT/scripts/update.sh" patches --from "$FAIL_PATCH_SRC" >"$TMP/retry" 2>&1; then
+  fail "retry of failed patch falsely reported success"
+fi
+grep -qF 'version drift' "$TMP/retry" || fail "retry did not attempt the same patch"
 
 # (c) update.sh check must be strictly read-only (never rewrite Node binary inode)
 RO_TOOLS="$TMP/ro-tools"
