@@ -133,7 +133,12 @@ grep -qF "$DSH_NODE_VERSION_REQ" <<< "$u_check_out" || fail "update.sh check mis
 grep -qF '0.3.0-test' <<< "$u_check_out" || fail "update.sh check missing 0.3.0-test: $u_check_out"
 grep -qF '(installed)' <<< "$u_check_out" || fail "update.sh check missing (installed) badge: $u_check_out"
 
-# 11b. update.sh patches --from (unchanged -> already current)
+# 11b. Identical updater files do not prove the app was patched.
+u_target="app/node_modules/@deepseek-ai/dsh-mock/lib/index.js"
+PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT/scripts/update.sh" patches --from "$U_FROM" >/dev/null
+grep -qF dsh-mock-marker "$U_RT/$u_target" || fail "skipped first application"
 u_same_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
   bash "$U_RT/scripts/update.sh" patches --from "$U_FROM")"
@@ -141,6 +146,47 @@ grep -qF 'already current' <<< "$u_same_out" || fail "update.sh patches should r
 if grep -qF "What's New" <<< "$u_same_out"; then
   fail "update.sh patches printed What's New when already current: $u_same_out"
 fi
+
+# An automatic refresh can install new machinery, then hit EOF before npm runs.
+(
+  export DSH_RUNTIME_DIR="$TMP/auto" DSH_BIN_DIR="$TMP/auto-bin" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC"
+  cp -R "$U_RT" "$DSH_RUNTIME_DIR"
+  printf '9.9.8-test\n' > "$DSH_RUNTIME_DIR/VERSION"
+  cp -R "$U_FROM" "$TMP/new"
+  sed -i 's/; \/\/ dsh-mock-marker/; \/\/ dsh-mock-marker-new/' "$TMP/new/patches/rules.mjs"
+  tar -czf "$TMP/dsh-termux-patches.tar.gz" -C "$TMP/new" lib scripts patches VERSION NODE_VERSION CHANGELOG{,.en}.md
+  (cd "$TMP" && sha256sum dsh-termux-patches.tar.gz > SHA256SUMS)
+  mkdir "$TMP/auto-tools"
+  cat > "$TMP/auto-tools/curl" <<'CURL'
+#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    -o) shift; out="$1" ;;
+    */download/*) cp "$TMPDIR/${1##*/}" "$out" && printf 200; exit ;;
+  esac
+  shift
+done
+printf 'https://github.com/ErEbusE/dsh-termux/releases/tag/v9.9.9-test'
+CURL
+  chmod +x "$TMP/auto-tools/curl"
+  export PATH="$TMP/auto-tools:$U_TOOLS:$PATH"
+  upd="$DSH_RUNTIME_DIR/scripts/update.sh"
+  file="$DSH_RUNTIME_DIR/$u_target"
+  if bash "$upd" </dev/null >"$TMP/auto.log" 2>&1; then fail "accepted EOF"; fi
+  grep -q 'Unexpected EOF' "$TMP/auto.log" || fail "did not reach menu"
+  cmp "$TMP/new/patches/rules.mjs" "$DSH_RUNTIME_DIR/patches/rules.mjs" || fail "refresh failed"
+  if grep -q 'marker-new' "$file"; then fail "fixture already patched"; fi
+  bash "$upd" patches >/dev/null
+  grep -q 'marker-new' "$file" || fail "skipped application after interrupted refresh"
+  printf 'const x = 1;\n' > "$file"
+  bash "$upd" patches >/dev/null
+  grep -q 'marker-new' "$file" || fail "ignored replaced target"
+  bash "$upd" patches --from "$U_FROM" >/dev/null
+  grep -q 'dsh-mock-marker$' "$file" || fail "ignored same-version rule change"
+  printf '{' > "$DSH_RUNTIME_DIR/app/.dsh-termux-patches/manifest.json"
+  if bash "$upd" -v 0.3.0-test -y >"$TMP/auto.log" 2>&1; then fail "ignored corrupt manifest"; fi
+  grep -q 'npm install was not started' "$TMP/auto.log" || fail "did not stop before npm"
+)
 
 # 11c. update.sh patches --from (bumped VERSION -> applies patch & verifies marker)
 printf '9.9.10-test\n' > "$U_FROM/VERSION"

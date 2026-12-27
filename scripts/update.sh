@@ -1448,7 +1448,9 @@ cmd_patches() {
   old_sig="$(machinery_signature "$RUNTIME_DIR")"
   new_sig="$(machinery_signature "$stage")"
 
-  if [ "$old_sig" = "$new_sig" ] && [ "$FORCE" != 1 ]; then
+  # Auto-refresh installs the updater before the user chooses an app version.
+  if [ "$old_sig" = "$new_sig" ] && [ "$FORCE" != 1 ] &&
+     dsh_verify_patch_set "$APP_DIR" "$stage/patches" >/dev/null 2>&1; then
     ui_ok "Patch set" "already current (v${old_ver}; ${src_desc})"
     printf '     %s╰%s  %sPass --force to re-apply.%s\n\n' "$DS_DIM" "$NC" "$DS_MUTED" "$NC"
     return 0
@@ -1468,7 +1470,6 @@ cmd_patches() {
   patch_summary="$(dsh_summarize_patch_log "$work/apply.log")"
   ui_ok "Patches" "$patch_summary"
 
-  # The installed signature is what allows the next run to skip reapplying.
   install_machinery_from_stage "$stage"
   ui_ok "Machinery" "v${old_ver} -> v${new_ver}"
   # shellcheck disable=SC1091
@@ -1933,7 +1934,10 @@ cmd_dsh() {
   fi
 
   local unmanifested_pkgs="" unmanifested_bak="" pkg bak_pkg pkg_name
-  unmanifested_pkgs="$(dsh_list_unmanifested_packages "$APP_DIR" "$PATCHES_DIR" 2>/dev/null || true)"
+  if ! unmanifested_pkgs="$(dsh_list_unmanifested_packages "$APP_DIR" "$PATCHES_DIR")"; then
+    ui_err "Patches" "Cannot inspect installed patches; npm install was not started."
+    exit 1
+  fi
   if [ -n "$unmanifested_pkgs" ]; then
     unmanifested_bak="$work/unmanifested-bak"
     mkdir -p "$unmanifested_bak"

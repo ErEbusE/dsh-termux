@@ -108,6 +108,62 @@ DSH_PATCH_RULES="$TMP/pe-rules-ok.mjs" node "$REPO/patches/apply.mjs" apply "$PE
 pe_a_patched="$(cat "$PE_A")"
 pe_b_patched="$(cat "$PE_B")"
 
+pe_test() {
+  DSH_PATCH_RULES="$TMP/pe-rules-$1.mjs" node "$REPO/patches/apply.mjs" "$2" "$TMP/pe-copy"
+}
+cp -R "$PE_DIR" "$TMP/pe-copy"
+state="$TMP/pe-copy/.dsh-termux-patches"
+for bad in '{' '{"engineVersion":3,"files":[]}' '{"engineVersion":3,"files":{}}' \
+           '{"engineVersion":3,"files":{"pkg-a/lib/index.js":{}}}'; do
+  printf '%s' "$bad" > "$state/manifest.json"
+  for op in verify reverse apply unmanifested; do
+    if pe_test ok "$op" >"$TMP/pe-log" 2>&1; then fail "$op accepted corrupt manifest: $bad"; fi
+    grep -qi 'restore' "$TMP/pe-log" || fail "no manifest recovery guidance"
+    diff -r "$state/pristine" "$PE_DIR/.dsh-termux-patches/pristine" || fail "$op damaged backups"
+  done
+done
+
+printf '%s\n' 'import { PATCH_RULES as both } from "./pe-rules-ok.mjs";' \
+  'export const PATCH_RULES = both.slice(0, 1);' > "$TMP/pe-rules-one.mjs"
+printf '%s\n' 'export { PATCH_RULES } from "./pe-rules-ok.mjs";' \
+  'import { PATCH_RULES } from "./pe-rules-ok.mjs";' 'PATCH_RULES[1].when = () => false;' > "$TMP/pe-rules-inactive.mjs"
+for mode in unchanged inactive replaced removed; do
+  rm -rf "$TMP/pe-copy"
+  cp -R "$PE_DIR" "$TMP/pe-copy"
+  a="$TMP/pe-copy/node_modules/@deepseek-ai/pkg-a/lib/index.js"
+  b="$TMP/pe-copy/node_modules/@deepseek-ai/pkg-b/lib/index.js"
+  rules=one
+  case "$mode" in
+    inactive) rules=inactive ;;
+    replaced) printf 'new upstream\n' > "$b" ;;
+    removed) rm "$b" ;;
+  esac
+  if pe_test "$rules" verify >/dev/null 2>&1; then fail "verify ignored retired rule"; fi
+  pe_test "$rules" apply >/dev/null
+  pe_test "$rules" verify >/dev/null
+  grep -q 'marker-a' "$a" || fail "lost active patch"
+  case "$mode" in
+    unchanged|inactive) grep -qxF 'export const b = 2;' "$b" || fail "retired patch still present" ;;
+    replaced) grep -qxF 'new upstream' "$b" || fail "overwrote upstream replacement" ;;
+    removed) [ ! -e "$b" ] || fail "recreated removed target" ;;
+  esac
+  pe_test "$rules" reverse >/dev/null
+  grep -qxF 'export const a = 1;' "$a" || fail "reverse after retirement failed"
+done
+
+rm -rf "$TMP/pe-copy"
+cp -R "$PE_DIR" "$TMP/pe-copy"
+cat > "$TMP/pe-rules-extra.mjs" <<'PEEXTRA'
+import { PATCH_RULES } from "./pe-rules-ok.mjs";
+export { PATCH_RULES };
+PATCH_RULES.push({
+  id: "extra", targets: [{ rel: "pkg-a/lib/index.js", marker: "marker-extra" }],
+  apply: (src) => src + "// marker-extra\n",
+});
+PEEXTRA
+pe_test extra apply > "$TMP/pe-log"
+grep -q '3 markers verified' <<< "$(dsh_summarize_patch_log "$TMP/pe-log")" || fail "counted files instead of markers"
+
 # Syntax check failure on re-apply must restore prior diskBuf (patched state), keeping verify green
 rc=0
 DSH_PATCH_RULES="$TMP/pe-rules-syntax-fail.mjs" node "$REPO/patches/apply.mjs" apply "$PE_DIR" >/dev/null 2>&1 || rc=$?

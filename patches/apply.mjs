@@ -13,6 +13,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 
 const ENGINE_VERSION = 3;
 const STATE_DIRNAME = ".dsh-termux-patches";
@@ -42,16 +43,27 @@ function writeAtomic(filePath, content) {
 
 function loadManifest(workDir) {
   const mp = manifestPath(workDir);
-  if (!fs.existsSync(mp)) return { engineVersion: ENGINE_VERSION, files: {} };
+  const stat = fs.lstatSync(mp, { throwIfNoEntry: false });
+  if (!stat) return null;
+  const digest = (s) => typeof s === "string" && /^[0-9a-f]{64}$/.test(s);
+  const strings = (a) => Array.isArray(a) && a.length && a.every((s) => typeof s === "string" && s);
   try {
-    const parsed = JSON.parse(fs.readFileSync(mp, "utf8"));
-    if (parsed && typeof parsed === "object" && parsed.files && typeof parsed.files === "object") {
-      return parsed;
+    const manifest = stat.isFile() && JSON.parse(fs.readFileSync(mp, "utf8"));
+    const { engineVersion, files } = manifest;
+    if (engineVersion !== ENGINE_VERSION || !files || typeof files !== "object" || Array.isArray(files) || !Object.keys(files).length) {
+      throw new Error("invalid header or file list");
     }
-  } catch {
-    // Corrupted manifest treated as absent so caller errors loudly on legacy markers if present.
+    for (const [rel, entry] of Object.entries(files)) {
+      if (rel.split("/").some((part) => !part || part === "." || part === ".." || part.includes("\0")) ||
+          entry?.backupRel !== `pristine/${rel}` || !digest(entry.pristineSha256) || !digest(entry.patchedSha256) ||
+          !strings(entry.rules) || !strings(entry.markers)) {
+        throw new Error(`invalid entry for ${rel}`);
+      }
+    }
+    return manifest;
+  } catch (err) {
+    throw new Error(`Invalid patch manifest: ${mp} (${err.message}). Restore it from backup or reinstall dsh-termux.`);
   }
-  return { engineVersion: ENGINE_VERSION, files: {} };
 }
 
 function uniqueTargets() {
@@ -110,166 +122,127 @@ function syntaxCheck(filePath) {
   execFileSync(process.execPath, ["--check", filePath], { stdio: "pipe" });
 }
 
-function applyAll(workDir) {
+function planPatches(workDir, previous, log) {
   const root = pkgRoot(workDir);
-  const sDir = stateDir(workDir);
-  const oldManifest = loadManifest(workDir);
-  const targets = uniqueTargets();
-
-  // Phase 1: resolve pristine bytes in memory for every existing target file.
-  const pristine = new Map();
-  for (const rel of targets) {
+  const working = new Map();
+  const targets = new Set(uniqueTargets());
+  for (const rel of new Set([...targets, ...Object.keys(previous)])) {
     const abs = path.join(root, rel);
     if (!fs.existsSync(abs)) continue;
     const diskBuf = fs.readFileSync(abs);
     const diskSha = sha256(diskBuf);
-    const entry = oldManifest.files[rel];
-    if (entry && diskSha === entry.patchedSha256 && entry.backupRel) {
-      const backupAbs = path.join(sDir, entry.backupRel);
-      if (!fs.existsSync(backupAbs)) {
-        console.error(`    !! missing pristine backup for ${rel}: ${backupAbs}`);
-        return 1;
-      }
-      const bakBuf = fs.readFileSync(backupAbs);
-      if (sha256(bakBuf) !== entry.pristineSha256) {
-        console.error(`    !! pristine backup checksum mismatch for ${rel}`);
-        return 1;
-      }
-      pristine.set(rel, { abs, buf: bakBuf, sha: entry.pristineSha256, diskBuf, diskSha, backupRel: entry.backupRel });
-    } else {
-      const text = diskBuf.toString("utf8");
-      if (hasLegacyPatchMarkers(text)) {
-        console.error(`    !! ${rel} appears already patched without a matching manifest.`);
-        console.error("       Reinstall pristine packages first (e.g. dsh update -v <version> -y).");
-        return 1;
-      }
-      pristine.set(rel, { abs, buf: diskBuf, sha: diskSha, diskBuf, diskSha, backupRel: path.join("pristine", rel) });
+    const entry = previous[rel];
+    const patched = entry && diskSha === entry.patchedSha256;
+    if (!patched && !targets.has(rel)) continue;
+
+    const backupRel = path.join("pristine", rel);
+    const backup = path.join(stateDir(workDir), backupRel);
+    const pristine = patched ? fs.readFileSync(backup) : diskBuf;
+    if (patched && sha256(pristine) !== entry.pristineSha256) {
+      throw new Error(`pristine backup checksum mismatch for ${rel}`);
     }
+    const original = pristine.toString("utf8");
+    if (!patched && hasLegacyPatchMarkers(original)) {
+      throw new Error(`${rel} appears already patched without a matching manifest. Reinstall pristine packages first.`);
+    }
+    working.set(rel, {
+      abs, diskBuf, patched, pristine, backup, backupRel,
+      original, text: original, rules: [], markers: [],
+    });
   }
 
-  // Phase 2: apply rules sequentially in memory against pristine content.
-  const working = new Map();
-  for (const [rel, info] of pristine) {
-    working.set(rel, { text: info.buf.toString("utf8"), rules: [], markers: [] });
-  }
-
-  const appliedChecks = [];
   for (const rule of PATCH_RULES) {
     for (const target of rule.targets) {
       const { rel, marker } = target;
       const state = working.get(rel);
+      log(`==> ${rule.id} -> ${rel}`);
       if (!state) {
-        if (rule.required) {
-          console.log(`==> ${rule.id} -> ${rel}`);
-          console.error(`    !! target not found: ${path.join(root, rel)}`);
-          return 1;
-        }
-        console.log(`==> ${rule.id} -> ${rel}`);
-        console.log("    -- skipped: target not installed in this dsh version (not applicable)");
+        if (rule.required) throw new Error(`target not found: ${path.join(root, rel)}`);
+        log("    -- skipped: target not installed in this dsh version (not applicable)");
+        continue;
+      }
+      if (rule.when && !rule.when(state.original)) {
+        log("    -- skipped: precondition not present in this dsh version (not applicable)");
         continue;
       }
 
-      const pristineText = pristine.get(rel).buf.toString("utf8");
-      if (rule.when && !rule.when(pristineText)) {
-        console.log(`==> ${rule.id} -> ${rel}`);
-        console.log("    -- skipped: precondition not present in this dsh version (not applicable)");
-        continue;
-      }
-
-      console.log(`==> ${rule.id} -> ${rel}`);
       let next;
       try {
         next = rule.apply(state.text, target);
       } catch (err) {
-        console.error(`    !! ${rule.id} failed on ${rel} (version drift): ${err.message}`);
-        return 1;
+        throw new Error(`${rule.id} failed on ${rel} (version drift): ${err.message}`);
       }
-      if (next === state.text) {
-        console.error(`    !! ${rule.id} produced no change on ${rel}`);
-        return 1;
-      }
+      if (next === state.text) throw new Error(`${rule.id} produced no change on ${rel}`);
       state.text = next;
       state.rules.push(rule.id);
-      const markers = [marker, ...(rule.extraMarkers || [])];
-      state.markers.push(...markers);
-      appliedChecks.push({ rel, markers });
-      console.log("    OK (patch matches the installed version)");
+      state.markers.push(marker, ...(rule.extraMarkers || []));
+      log("    OK (patch matches the installed version)");
     }
   }
 
-  // Phase 3: backup pristine bytes, write patched files atomically, syntax check.
-  const nextManifest = { engineVersion: ENGINE_VERSION, files: {} };
+  const files = {};
+  for (const [rel, state] of working) {
+    if (!state.rules.length) continue;
+    files[rel] = {
+      pristineSha256: sha256(state.pristine),
+      patchedSha256: sha256(state.text),
+      backupRel: state.backupRel,
+      rules: state.rules,
+      markers: [...new Set(state.markers)],
+    };
+  }
+  if (!Object.keys(files).length) throw new Error("No applicable patches for this installation");
+  return { working, files };
+}
+
+function checkMarkers(rel, text, entry, log) {
+  for (const marker of entry.markers) {
+    if (!text.includes(marker)) throw new Error(`marker '${marker}' missing: ${rel}`);
+    log?.(`    OK marker present: ${rel} (${marker})`);
+  }
+}
+
+function applyAll(workDir) {
+  const previous = loadManifest(workDir)?.files ?? {};
+  const { working, files } = planPatches(workDir, previous, console.log);
   const written = [];
   try {
     for (const [rel, state] of working) {
-      if (state.rules.length === 0) continue;
-      const info = pristine.get(rel);
-      const backupAbs = path.join(sDir, info.backupRel);
-      writeAtomic(backupAbs, info.buf);
-      const outBuf = Buffer.from(state.text, "utf8");
-      writeAtomic(info.abs, outBuf);
-      written.push(info);
-      syntaxCheck(info.abs);
-      nextManifest.files[rel] = {
-        pristineSha256: info.sha,
-        patchedSha256: sha256(outBuf),
-        backupRel: info.backupRel,
-        rules: state.rules,
-        markers: [...new Set(state.markers)],
-      };
+      if (!files[rel] && !state.patched) continue;
+      if (files[rel] && !state.patched) writeAtomic(state.backup, state.pristine);
+      writeAtomic(state.abs, files[rel] ? state.text : state.pristine);
+      written.push(state);
+      syntaxCheck(state.abs);
+      if (files[rel]) {
+        checkMarkers(rel, fs.readFileSync(state.abs, "utf8"), files[rel], console.log);
+      } else {
+        console.log(`    retired: ${rel}`);
+      }
     }
+    if (!checkInvariants(workDir, "post-apply")) throw new Error("post-apply verification failed");
+    const manifest = { engineVersion: ENGINE_VERSION, files };
+    writeAtomic(manifestPath(workDir), `${JSON.stringify(manifest, null, 2)}\n`);
   } catch (err) {
-    console.error(`    !! write or syntax check failed: ${err.message}`);
-    for (const info of written) {
+    for (const { abs, diskBuf } of written) {
       try {
-        writeAtomic(info.abs, info.diskBuf);
-      } catch {
-        // Best-effort rollback of already-written files.
+        writeAtomic(abs, diskBuf);
+      } catch (rollbackError) {
+        console.error(`    !! rollback failed: ${rollbackError.message}`);
       }
     }
-    return 1;
+    throw err;
   }
-
-  // Phase 4: verify markers & global invariants.
-  console.log("==> Verifying patch markers");
-  let markerOk = true;
-  for (const { rel, markers } of appliedChecks) {
-    const abs = path.join(root, rel);
-    const text = fs.readFileSync(abs, "utf8");
-    let allPresent = true;
-    for (const m of markers) {
-      if (!text.includes(m)) {
-        console.error(`    !! marker '${m}' missing: ${abs}`);
-        allPresent = false;
-        markerOk = false;
-      }
-    }
-    if (allPresent) console.log(`    OK marker present: ${rel}`);
-  }
-  if (!markerOk || !checkInvariants(workDir, "post-apply")) {
-    for (const info of written) {
-      try {
-        writeAtomic(info.abs, info.diskBuf);
-      } catch {
-        // Best-effort rollback.
-      }
-    }
-    return 1;
-  }
-
-  writeAtomic(manifestPath(workDir), `${JSON.stringify(nextManifest, null, 2)}\n`);
   return 0;
 }
 
 function reverseAll(workDir) {
   const root = pkgRoot(workDir);
   const sDir = stateDir(workDir);
-  const mp = manifestPath(workDir);
-  if (!fs.existsSync(mp)) {
+  const manifest = loadManifest(workDir);
+  if (!manifest) {
     console.log("==> Reversed 0 file(s); no manifest present");
     return 0;
   }
-  const manifest = loadManifest(workDir);
   let reversed = 0;
   let skipped = 0;
   let remaining = 0;
@@ -302,38 +275,17 @@ function reverseAll(workDir) {
 }
 
 function verifyAll(workDir) {
-  const root = pkgRoot(workDir);
-  const mp = manifestPath(workDir);
-  if (!fs.existsSync(mp)) {
-    console.error(`    !! missing patch manifest: ${mp}`);
-    return 1;
-  }
   const manifest = loadManifest(workDir);
-  let ok = true;
-  for (const [rel, entry] of Object.entries(manifest.files)) {
-    const abs = path.join(root, rel);
-    if (!fs.existsSync(abs)) {
-      console.error(`    !! patched file missing: ${abs}`);
-      ok = false;
-      continue;
-    }
-    const text = fs.readFileSync(abs, "utf8");
-    const diskSha = sha256(Buffer.from(text, "utf8"));
-    if (diskSha !== entry.patchedSha256) {
-      console.error(`    !! patched file modified or reverted: ${rel}`);
-      ok = false;
-      continue;
-    }
-    for (const m of entry.markers || []) {
-      if (!text.includes(m)) {
-        console.error(`    !! marker '${m}' missing: ${rel}`);
-        ok = false;
-      }
-    }
+  if (!manifest) throw new Error(`missing patch manifest: ${manifestPath(workDir)}`);
+  const { working, files } = planPatches(workDir, manifest.files, () => {});
+  if (!isDeepStrictEqual(files, manifest.files)) throw new Error("patch manifest does not match current rules or targets");
+  for (const [rel, entry] of Object.entries(files)) {
+    const state = working.get(rel);
+    if (!state.patched) throw new Error(`patched file modified or reverted: ${rel}`);
+    checkMarkers(rel, state.text, entry);
     console.log(`    OK verified: ${rel}`);
   }
-  if (!checkInvariants(workDir, "verify")) ok = false;
-  return ok ? 0 : 1;
+  return checkInvariants(workDir, "verify") ? 0 : 1;
 }
 
 function listUnmanifested(workDir) {
@@ -346,7 +298,7 @@ function listUnmanifested(workDir) {
     if (!fs.existsSync(abs)) continue;
     const diskBuf = fs.readFileSync(abs);
     const diskSha = sha256(diskBuf);
-    const entry = oldManifest.files[rel];
+    const entry = oldManifest?.files[rel];
     const hasValidManifest = Boolean(
       entry &&
       diskSha === entry.patchedSha256 &&
@@ -363,19 +315,21 @@ function listUnmanifested(workDir) {
 }
 
 const [cmd, arg] = process.argv.slice(2);
-if (cmd === "check-rules") {
-  checkRules();
-} else if (cmd === "list") {
-  for (const rel of uniqueTargets()) console.log(rel);
-} else if (cmd === "unmanifested" && arg) {
-  process.exitCode = listUnmanifested(path.resolve(arg));
-} else if (cmd === "apply" && arg) {
-  process.exitCode = applyAll(path.resolve(arg));
-} else if (cmd === "reverse" && arg) {
-  process.exitCode = reverseAll(path.resolve(arg));
-} else if (cmd === "verify" && arg) {
-  process.exitCode = verifyAll(path.resolve(arg));
-} else {
-  console.error("Usage: node patches/apply.mjs <apply|reverse|verify|unmanifested|list|check-rules> [work_dir]");
-  process.exitCode = 2;
+const commands = new Map([
+  ["apply", applyAll], ["reverse", reverseAll], ["verify", verifyAll], ["unmanifested", listUnmanifested],
+]);
+try {
+  if (cmd === "check-rules") {
+    checkRules();
+  } else if (cmd === "list") {
+    for (const rel of uniqueTargets()) console.log(rel);
+  } else if (arg && commands.has(cmd)) {
+    process.exitCode = commands.get(cmd)(path.resolve(arg));
+  } else {
+    console.error("Usage: node patches/apply.mjs <apply|reverse|verify|unmanifested|list|check-rules> [work_dir]");
+    process.exitCode = 2;
+  }
+} catch (err) {
+  console.error(`    !! ${err.message}`);
+  process.exitCode = 1;
 }
