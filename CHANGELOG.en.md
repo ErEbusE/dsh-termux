@@ -5,6 +5,21 @@ dsh-termux cumulative changelog (English mirror of CHANGELOG.md; user-facing pro
 - Top-level bullets under `### Upgrade Notes` are prioritized and highlighted in cross-version summaries.
 -->
 
+## v3.3.1 (2026-12-27)
+
+### Fixes & Improvements
+
+- **The installer refuses to replace unrecognized nonempty directories.** If the new launcher fails `dsh --version` during a reinstall, the installer restores the previous runtime.
+- **`dsh update patches` now checks that patches are actually in effect.** After an interrupted update or a target file replacement, retry without `--force`.
+  - A corrupt manifest stops the operation and leaves backups intact. When a rule is retired, the patcher restores the original file only if it has not been modified independently.
+- **The prebuilt runtime now bundles `@deepseek-ai/dsh@0.4.0-rc.1`.** If the recommended version list is unavailable, `--minimal` prefers the version bundled with the release.
+- **Launch-time update checks now run every six hours by default.** After a failure, launching again after five minutes triggers a retry. Manual `dsh update check` calls bypass the cache.
+- **Wrapped links no longer leave stray underlines in narrow Termux windows.** Links remain clickable. The post-update hint for `dsh-staging` now shows the correct port.
+
+### Upgrade Notes
+
+- Run `dsh update patches` to update the Termux adapter. To match the bundled upstream version, then run `dsh update -v 0.4.0-rc.1 -y`. Restart any running `dsh web` instance after upgrading.
+
 ## v3.3.0 (2026-12-26)
 
 ### Features & Improvements
