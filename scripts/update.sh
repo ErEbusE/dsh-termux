@@ -1150,6 +1150,7 @@ _parse_dist_tag_field() {
 _read_update_check_state() {
   local file="$1" k v
   CHECKED_AT=0
+  CHECK_FAILED=0
   SEEN_TERMUX=""
   SEEN_DSH_LATEST=""
   SEEN_DSH_NEXT=""
@@ -1158,6 +1159,7 @@ _read_update_check_state() {
   while IFS='=' read -r k v || [ -n "$k" ]; do
     case "$k" in
       CHECKED_AT)      [[ "$v" =~ ^[0-9]+$ ]] && CHECKED_AT="$v" ;;
+      CHECK_FAILED)    [ "$v" != 1 ] || CHECK_FAILED=1 ;;
       SEEN_TERMUX)     SEEN_TERMUX="$v" ;;
       SEEN_DSH_LATEST) SEEN_DSH_LATEST="$v" ;;
       SEEN_DSH_NEXT)   SEEN_DSH_NEXT="$v" ;;
@@ -1173,6 +1175,7 @@ _write_update_check_state() {
   tmp="$(mktemp "$dir/.update-check.XXXXXX" 2>/dev/null)" || return 0
   {
     printf 'CHECKED_AT=%s\n' "${CHECKED_AT:-0}"
+    printf 'CHECK_FAILED=%s\n' "${CHECK_FAILED:-0}"
     printf 'SEEN_TERMUX=%s\n' "${SEEN_TERMUX:-}"
     printf 'SEEN_DSH_LATEST=%s\n' "${SEEN_DSH_LATEST:-}"
     printf 'SEEN_DSH_NEXT=%s\n' "${SEEN_DSH_NEXT:-}"
@@ -1182,7 +1185,7 @@ _write_update_check_state() {
 
 _sync_update_check_snapshot() {
   local new_termux="${1:-}" tags_json="${2:-}" installed_dsh="${3:-}"
-  local state_file CHECKED_AT SEEN_TERMUX SEEN_DSH_LATEST SEEN_DSH_NEXT SEEN_DSH_ALPHA
+  local state_file CHECKED_AT CHECK_FAILED SEEN_TERMUX SEEN_DSH_LATEST SEEN_DSH_NEXT SEEN_DSH_ALPHA
   state_file="$(_update_check_file)"
   _read_update_check_state "$state_file"
   [ -n "$new_termux" ] && SEEN_TERMUX="v${new_termux#v}"
@@ -1196,6 +1199,7 @@ _sync_update_check_snapshot() {
     [ "$SEEN_DSH_LATEST" = "$installed_dsh" ] || [ -z "$SEEN_DSH_LATEST" ] && SEEN_DSH_LATEST="$installed_dsh"
   fi
   CHECKED_AT="$(date +%s 2>/dev/null || echo 0)"
+  CHECK_FAILED=0
   _write_update_check_state "$state_file"
 }
 
@@ -1203,12 +1207,14 @@ cmd_wrapper_check() {
   [ "${DSH_NO_UPDATE_CHECK:-0}" = "1" ] && return 0
   [ -d "$RUNTIME_DIR" ] || return 0
 
-  local state_file now ttl="${DSH_UPDATE_CHECK_TTL:-0}"
-  local CHECKED_AT SEEN_TERMUX SEEN_DSH_LATEST SEEN_DSH_NEXT SEEN_DSH_ALPHA
+  local state_file now ttl="${DSH_UPDATE_CHECK_TTL:-21600}"
+  local CHECKED_AT CHECK_FAILED SEEN_TERMUX SEEN_DSH_LATEST SEEN_DSH_NEXT SEEN_DSH_ALPHA
   state_file="$(_update_check_file)"
   _read_update_check_state "$state_file"
   now="$(date +%s 2>/dev/null || echo 0)"
-  if [[ "$ttl" =~ ^[1-9][0-9]*$ ]] && [ "$CHECKED_AT" -gt 0 ] && [ $(( now - CHECKED_AT )) -lt "$ttl" ]; then
+  [[ "$ttl" =~ ^(0|[1-9][0-9]*)$ ]] || ttl=21600
+  if [ "$CHECK_FAILED" = 1 ] && [ "$ttl" -gt 300 ]; then ttl=300; fi
+  if [ "$CHECKED_AT" -gt 0 ] && [ "$now" -ge "$CHECKED_AT" ] && [ $(( now - CHECKED_AT )) -lt "$ttl" ]; then
     return 0
   fi
 
@@ -1220,9 +1226,8 @@ cmd_wrapper_check() {
     v*) remote_termux="${loc##*/}" ;;
   esac
   tags_json="$(curl -fsSL --connect-timeout 2 --max-time 3 "$tags_url" 2>/dev/null || true)"
-  if [ -z "$remote_termux" ] && [ -z "$tags_json" ]; then
-    return 0
-  fi
+  CHECK_FAILED=0
+  if [ -z "$remote_termux" ] || [ -z "$tags_json" ]; then CHECK_FAILED=1; fi
 
   local local_ver installed_dsh cmd="${DSH_CMD_NAME:-dsh}" cols="${TERM_COLS:-60}"
   local_ver="$(local_project_version)"

@@ -894,6 +894,7 @@ printf '{"version":"0.3.0-test"}\n' > "$WC_RT/app/node_modules/@deepseek-ai/dsh/
 cp "$U_TOOLS/patchelf" "$U_TOOLS/uname" "$WC_TOOLS/"
 cat > "$WC_TOOLS/curl" <<'WCCURL'
 #!/bin/sh
+echo request >> "$DSH_RUNTIME_DIR/requests"
 if [ "${MOCK_WC_FAIL:-0}" = "1" ]; then exit 22; fi
 write_fmt=""
 url=""
@@ -923,7 +924,7 @@ wc_run() {
     DSH_RELEASE_LATEST_URL="https://mock.test/releases/latest" \
     DSH_NPM_DIST_TAGS_URL="https://mock.test/dist-tags" \
     MOCK_WC_TAG="${1:-v9.9.11}" MOCK_WC_TAGS_JSON="${2:-}" MOCK_WC_FAIL="${3:-0}" \
-    DSH_NO_UPDATE_CHECK="${4:-0}" \
+    DSH_NO_UPDATE_CHECK="${4:-0}" DSH_UPDATE_CHECK_TTL="${5-0}" \
     bash "$WC_RT/scripts/update.sh" _wrapper-check 2>&1
 }
 
@@ -955,12 +956,28 @@ wc_out5="$(wc_run "v9.9.11" '{"latest":"0.3.0-test","next":"0.3.0-rc.5","alpha":
 [ -z "$wc_out5" ] || fail "_wrapper-check should stay silent when tag matches installed version: $wc_out5"
 
 # Failing curl exits 0 silently
+: > "$WC_RT/requests"
 wc_out6="$(wc_run "v9.9.11" '{}' 1)"
 [ -z "$wc_out6" ] || fail "_wrapper-check should be silent on network failure: $wc_out6"
+[ "$(wc -l < "$WC_RT/requests")" -eq 2 ] || fail "TTL=0 skipped a check"
+: > "$WC_RT/requests"
 
 # DSH_NO_UPDATE_CHECK=1 skips without creating alert
 wc_out7="$(wc_run "v9.9.99" '{"latest":"0.9.0","next":"0.9.0","alpha":"0.9.0"}' 0 1)"
 [ -z "$wc_out7" ] || fail "_wrapper-check ignored DSH_NO_UPDATE_CHECK=1: $wc_out7"
+
+wc_run "v9.9.99" '{}' 0 0 "" >/dev/null
+[ ! -s "$WC_RT/requests" ] || fail "disabled check or failure backoff issued requests"
+printf 'CHECKED_AT=%s\nCHECK_FAILED=1\n' "$(($(date +%s) - 301))" > "$WC_RT/.update-check"
+wc_run "v9.9.11" '{"latest":"0.3.0-test"}' 0 0 "" >/dev/null
+[ -s "$WC_RT/requests" ] || fail "failure backoff did not expire"
+: > "$WC_RT/requests"
+printf 'CHECKED_AT=%s\n' "$(($(date +%s) - 21500))" > "$WC_RT/.update-check"
+wc_run "v9.9.11" '{}' 0 0 "" >/dev/null
+[ ! -s "$WC_RT/requests" ] || fail "default TTL did not cache a successful check"
+printf 'CHECKED_AT=%s\n' "$(($(date +%s) - 21601))" > "$WC_RT/.update-check"
+wc_run "v9.9.11" '{}' 0 0 "" >/dev/null
+[ -s "$WC_RT/requests" ] || fail "six-hour TTL did not expire"
 
 unset DSH_PATCH_NODE
 echo "OK: scripts/update.sh offline mock E2E (check read-only, Node patch engine, self-update, TTY reload, downgrade guard, node SHA-256/auto-upgrade, floor guard, staging isolation, EOF, rules validation, notes, dual-track changelog & _wrapper-check)"

@@ -75,6 +75,8 @@ dsh update check             # 只读查看版本与 Node.js 合规状态
 dsh update notes             # 查看更新日志（支持 notes dsh / --since / --all / --lang）
 ```
 
+交互启动时默认每 6 小时检查一次更新。设置 `DSH_NO_UPDATE_CHECK=1` 可关闭启动检查，`DSH_UPDATE_CHECK_TTL=0` 则每次都检查。手动运行 `dsh update check` 不受影响。
+
 > 完整参数与示例请运行 `dsh update -h` 或子命令帮助（如 `dsh update notes -h`）。`dsh update` 不会自动重启正在运行的 `dsh web`，更新后手动重启即可。
 
 <p align="center">

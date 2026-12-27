@@ -75,6 +75,8 @@ dsh update check             # check versions & local Node.js compatibility (rea
 dsh update notes             # view release notes (supports notes dsh / --since / --all / --lang)
 ```
 
+Interactive launches check for updates every 6 hours by default. Set `DSH_NO_UPDATE_CHECK=1` to disable startup checks or `DSH_UPDATE_CHECK_TTL=0` to check on every launch. Neither setting affects `dsh update check`.
+
 > Run `dsh update -h` or subcommand help (e.g. `dsh update notes -h`) for all flags and examples. `dsh update` never restarts a running `dsh web` — restart it yourself afterwards.
 
 <p align="center">
