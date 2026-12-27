@@ -47,6 +47,8 @@ jobs:
   matrix:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      channels: ${{ steps.verify.outputs.channels }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -58,6 +60,7 @@ jobs:
           package-manager-cache: false
 
       - name: Patch matrix (parallel npm latest/next/alpha apply + verify + reverse)
+        id: verify
         run: bash tests/run.sh matrix
 
   patches:
@@ -139,15 +142,15 @@ jobs:
           node packaging/sync-upstream-changelog.mjs --out-dir /tmp/upstream-notes
 
       - name: Emit VERIFIED_CHANNELS (only when patch matrix passed)
-        if: needs.matrix.result == 'success'
+        if: needs.matrix.result == 'success' && needs.matrix.outputs.channels != ''
+        env:
+          VERIFIED_TAGS: ${{ needs.matrix.outputs.channels }}
         run: |
           set -euo pipefail
           node - /tmp/upstream-notes/VERIFIED_CHANNELS <<'MJS'
           import fs from "node:fs";
           const outPath = process.argv[2];
-          const res = await fetch("https://registry.npmjs.org/-/package/@deepseek-ai%2Fdsh/dist-tags");
-          if (!res.ok) throw new Error(`HTTP ${res.status} fetching dist-tags`);
-          const tags = await res.json();
+          const tags = JSON.parse(process.env.VERIFIED_TAGS);
           const parse = (v) => {
             const m = String(v || "").trim().match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?$/);
             return m ? { maj: +m[1], min: +m[2], pat: +m[3], pre: m[4] ? m[4].split(".") : [] } : null;

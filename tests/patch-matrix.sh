@@ -64,6 +64,7 @@ async function fetchWithRetry(url, { asJson = false, retries = 3, timeoutMs = 40
 // Resolve target versions from explicit env or npm dist-tags (latest + next + alpha).
 const targets = [];
 const seen = new Set();
+const snapshot = {};
 if (explicitVersions.trim()) {
   for (const v of explicitVersions.trim().split(/\s+/)) {
     if (!seen.has(v)) {
@@ -76,6 +77,7 @@ if (explicitVersions.trim()) {
   const distTags = pkgMeta?.["dist-tags"] || {};
   for (const tag of ["latest", "next", "alpha"]) {
     const v = distTags[tag];
+    if (v) snapshot[tag] = v; // Retain aliases even when a build is tested only once.
     if (v && !seen.has(v)) {
       seen.add(v);
       targets.push({ version: v, source: `npm-${tag}` });
@@ -181,5 +183,8 @@ for (const { version, source } of targets) {
 }
 
 if (failed) process.exit(1);
+if (process.env.GITHUB_OUTPUT && Object.keys(snapshot).length) {
+  fs.appendFileSync(process.env.GITHUB_OUTPUT, `channels=${JSON.stringify(snapshot)}\n`);
+}
 console.log(`OK [patch-matrix]: all ${targets.length} build(s) x ${rels.length} target(s) passed`);
 MJS
