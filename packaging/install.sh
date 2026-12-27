@@ -336,7 +336,7 @@ usage_styled() {
     "$DS_TEXT" "$NC" "$DS_BLUE_300" "$NC"
   local max_w=$(( TERM_COLS - 1 )) docs_url="https://github.com/${REPO}" styled_docs
   [ "$max_w" -lt 24 ] && max_w=24
-  styled_docs=$'\033]8;;'"${docs_url}"$'\033\\'"${DS_BLUE_300}"$'\033[4m'"${docs_url}"$'\033[24m'"${NC}"$'\033]8;;\033\\'
+  printf -v styled_docs '\033]8;;%s\033\\%s%s%s\033]8;;\033\\' "$docs_url" "$DS_BLUE_300" "$docs_url" "$NC"
   if [ $(( 8 + ${#docs_url} )) -gt "$max_w" ]; then
     printf '\n  %sDocs:%s\n    %s\n\n' "$DS_MUTED" "$NC" "$styled_docs"
   else

@@ -259,7 +259,10 @@ def run_tty(cmd, cols=80, **extra):
             break
     os.close(m)
     rc = p.wait()
-    plain = ansi_re.sub("", b"".join(buf).decode("utf-8", errors="replace"))
+    raw = b"".join(buf).decode("utf-8", errors="replace")
+    if "\x1b]8;;https://" in raw:
+        assert "\x1b[4m" not in raw, f"{cmd} underlines wrapped links"
+    plain = ansi_re.sub("", raw)
     return rc, plain
 
 for args in (["-h"], ["help"]):
