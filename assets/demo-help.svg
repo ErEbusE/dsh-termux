@@ -88,7 +88,7 @@
       <text x="237.8" y="828.5" fill="#f9fafb" font-weight="700" xml:space="preserve">en</text>
       <text x="55.2" y="848.0" fill="#81858c" xml:space="preserve">view English release notes once</text>
       <text x="38.6" y="887.0" fill="#81858c" xml:space="preserve">Docs:</text>
-      <text x="88.4" y="887.0" fill="#7aaaff" text-decoration="underline" xml:space="preserve">https://github.com/ErEbusE/dsh-termux</text>
+      <text x="88.4" y="887.0" fill="#7aaaff" xml:space="preserve">https://github.com/ErEbusE/dsh-termux</text>
     </g>
   </g>
 </svg>

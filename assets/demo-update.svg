@@ -136,8 +136,8 @@
       <text x="30.3" y="809.0" fill="#61666b" xml:space="preserve">╰</text>
       <text x="46.9" y="809.0" fill="#81858c" xml:space="preserve">Full:</text>
       <text x="96.7" y="809.0" fill="#7aaaff" xml:space="preserve">dsh update notes dsh</text>
-      <text x="46.9" y="828.5" fill="#7aaaff" text-decoration="underline" xml:space="preserve">https://github.com/deepseek-ai/deepseek-harness/compare/dsh</text>
-      <text x="22.0" y="848.0" fill="#7aaaff" text-decoration="underline" xml:space="preserve">-v0.3.0-rc.4...dsh-v0.4.0-alpha.2</text>
+      <text x="46.9" y="828.5" fill="#7aaaff" xml:space="preserve">https://github.com/deepseek-ai/deepseek-harness/compare/dsh</text>
+      <text x="22.0" y="848.0" fill="#7aaaff" xml:space="preserve">-v0.3.0-rc.4...dsh-v0.4.0-alpha.2</text>
     </g>
   </g>
 </svg>

@@ -415,12 +415,11 @@ _help_emit_section() {
   done
 }
 
-# Format a URL with underline + OSC 8 self-wrapping on interactive color TTYs
-# (visible text remains the full https:// URL so Termux tap/Select URL works).
+# Keep the full URL and OSC 8, but avoid underlining blank cells on Termux soft wraps.
 _format_tty_url() {
   local url="$1"
   if [ "${USE_COLOR:-0}" = "1" ]; then
-    printf '\033]8;;%s\033\\%s\033[4m%s\033[24m%s\033]8;;\033\\' "$url" "$DS_BLUE_300" "$url" "$NC"
+    printf '\033]8;;%s\033\\%s%s%s\033]8;;\033\\' "$url" "$DS_BLUE_300" "$url" "$NC"
   else
     printf '%s' "$url"
   fi
