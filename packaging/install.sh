@@ -226,7 +226,7 @@ Options:
   -y, --yes            auto-accept prompts (automatic when piped via curl | bash)
   -r, --release TAG    GitHub release tag to install (default: latest; or $DSH_RELEASE)
   -p, --package FILE   install from a local runtime tarball (offline)
-  --minimal            lightweight online install (61 KB skeleton + Node + latest dsh via npm)
+  --minimal            lightweight online install (patch set + Node.js + dsh via npm)
   --dsh TAG|VER        target @deepseek-ai/dsh dist-tag or exact version (with --minimal)
   -i, --interactive    choose dsh version interactively via /dev/tty (with --minimal)
   --prefix DIR         runtime directory (default: ~/.local/opt/dsh-termux)
@@ -306,7 +306,7 @@ usage_styled() {
     "install from a local runtime tarball (offline)"
   usage_opt "--minimal" \
     "${DS_BLUE_300}--minimal${NC}" \
-    "lightweight online install (61 KB skeleton + Node + latest dsh via npm)"
+    "lightweight online install (patch set + Node.js + dsh via npm)"
   usage_opt "--dsh TAG|VER" \
     "${DS_BLUE_300}--dsh${NC} ${DS_ICE}TAG|VER${NC}" \
     "target @deepseek-ai/dsh dist-tag or exact version (with --minimal)"
@@ -856,6 +856,18 @@ if [ "$MINIMAL" = "1" ]; then
     REC_VER="$(printf '%s\n' "$CHANNELS_BODY" | sed -n 's/^DSH_RECOMMENDED=//p' | tr -d '\r' | head -n 1 || true)"
     if [ -n "$REC_VER" ] && _dsh_semver_parts "$REC_VER" >/dev/null 2>&1; then
       MINIMAL_DEFAULT_SPEC="$REC_VER"
+    else
+      RELEASE_PIN=""
+      if [ -f "$STAGED_PREFIX/DSH_VERSION" ]; then
+        RELEASE_PIN="$(tr -d '[:space:]' < "$STAGED_PREFIX/DSH_VERSION")"
+        RELEASE_PIN="${RELEASE_PIN#@deepseek-ai/dsh@}"
+      fi
+      if _dsh_semver_parts "$RELEASE_PIN" >/dev/null 2>&1; then
+        MINIMAL_DEFAULT_SPEC="$RELEASE_PIN"
+        ui_warn "Channels" "Verified list unavailable; using release pin $RELEASE_PIN."
+      else
+        ui_warn "Channels" "No verified list or release pin; falling back to npm dist-tags."
+      fi
     fi
   fi
 

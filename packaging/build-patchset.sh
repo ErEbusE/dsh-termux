@@ -2,11 +2,7 @@
 # build-patchset.sh — pack the self-update patch set exactly as the release
 # asset dsh-termux-patches.tar.gz is laid out.
 #
-# The asset is what `dsh update patches` downloads and what `dsh update patches --from`
-# consumes: lib/{common,patches}.sh + lib/changelog.mjs + scripts/update.sh + patches/
-# + VERSION + NODE_VERSION + CHANGELOG.md + CHANGELOG.en.md.
-# Keeping the member list in ONE place means the release and a locally built
-# test package can never drift apart.
+# Shared by `dsh update patches` and the lightweight installer.
 #
 # help-begin
 #
@@ -20,19 +16,6 @@
 #   -o, --out FILE   output tarball (default: ./dsh-termux-patches.tar.gz)
 #   --list           print the members that would be packed, write nothing
 #   -h, --help       show this help
-#
-# Members (fixed — the updater, release.yml and tests all depend on them):
-#   lib/common.sh
-#   lib/patches.sh
-#   lib/changelog.mjs
-#   scripts/update.sh
-#   patches/apply.mjs
-#   patches/rules.mjs
-#   patches/compat-v2.patch
-#   VERSION
-#   NODE_VERSION
-#   CHANGELOG.md
-#   CHANGELOG.en.md
 # help-end
 set -euo pipefail
 
@@ -66,7 +49,12 @@ while [ $# -gt 0 ]; do
 done
 
 ROOT="$(cd "$ROOT" && pwd)" || fail "source root not found"
-for f in lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
+members=(
+  lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh
+  patches/apply.mjs patches/rules.mjs patches/compat-v2.patch
+  VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
+)
+for f in "${members[@]}"; do
   [ -f "$ROOT/$f" ] || fail "missing $f under $ROOT"
 done
 
@@ -87,9 +75,7 @@ if command -v node >/dev/null 2>&1; then
 fi
 
 if [ "$LIST_ONLY" = 1 ]; then
-  printf '%s\n' lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh \
-    patches/apply.mjs patches/rules.mjs patches/compat-v2.patch \
-    VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
+  printf '%s\n' "${members[@]}" DSH_VERSION
   exit 0
 fi
 
@@ -100,11 +86,16 @@ mkdir -p "$tmp_root"
 stage="$(mktemp -d "$tmp_root/XXXXXXXX")" || fail "mktemp failed"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/lib" "$stage/scripts" "$stage/patches"
-cp "$ROOT/lib/common.sh" "$ROOT/lib/patches.sh" "$ROOT/lib/changelog.mjs" "$stage/lib/"
-cp "$ROOT/scripts/update.sh" "$stage/scripts/"
-cp "$ROOT/patches/apply.mjs" "$ROOT/patches/rules.mjs" "$ROOT/patches/compat-v2.patch" "$stage/patches/"
-cp "$ROOT/VERSION" "$ROOT/NODE_VERSION" "$ROOT/CHANGELOG.md" "$ROOT/CHANGELOG.en.md" "$stage/"
-tar -czf "$OUT" -C "$stage" lib scripts patches VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
+for f in "${members[@]}"; do cp "$ROOT/$f" "$stage/$f"; done
+
+# A release may override the repo spec or resolve a moving npm tag.
+pkg="$ROOT/app/node_modules/@deepseek-ai/dsh/package.json"
+if [ -f "$pkg" ]; then
+  env -u LD_PRELOAD "$ROOT/node/bin/node" -p '"@deepseek-ai/dsh@" + require(process.argv[1]).version' "$pkg" > "$stage/DSH_VERSION"
+else
+  cp "$ROOT/DSH_VERSION" "$stage/"
+fi
+tar -czf "$OUT" -C "$stage" "${members[@]}" DSH_VERSION
 
 echo "==> packed $OUT ($(tar -tzf "$OUT" | grep -c '') members)"
 tar -tzf "$OUT" | sed 's/^/    /'

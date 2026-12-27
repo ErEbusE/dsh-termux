@@ -409,6 +409,7 @@ bash "$REPO/packaging/build-patchset.sh" -r "$REPO" -o "$MIN_PATCH_TAR" >/dev/nu
 MIN_PS_STAGE="$MIN_DIR/ps-stage"
 mkdir -p "$MIN_PS_STAGE"
 tar -xzf "$MIN_PATCH_TAR" -C "$MIN_PS_STAGE"
+cmp "$REPO/DSH_VERSION" "$MIN_PS_STAGE/DSH_VERSION" || fail "patchset lost the repository pin"
 printf '24.24.0\n' > "$MIN_PS_STAGE/NODE_VERSION"
 cat > "$MIN_PS_STAGE/patches/rules.mjs" <<'MINRULES'
 export const PATCH_RULES = [
@@ -551,6 +552,19 @@ PATH="$MIN_TOOLS:$PATH" HOME="$MIN_HOME" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" M
   bash "$REPO/packaging/install.sh" --minimal --prefix "$MIN_PREFIX3" --bin "$MIN_USER_BIN" --no-modify-path < /dev/null >/dev/null
 [ "$(cat "$MIN_PREFIX3/app/node_modules/@deepseek-ai/dsh/.mock-ver")" = "0.4.0-alpha.2" ] \
   || fail "minimal 404 fallback did not pick highest SemVer 0.4.0-alpha.2"
+
+# An exact release pin takes priority over newer unverified tags on network failure.
+mkdir -p "$MIN_PS_STAGE/app/node_modules/@deepseek-ai/dsh" "$MIN_PS_STAGE/node/bin"
+printf '{"version":"0.4.0-alpha.1"}\n' > "$MIN_PS_STAGE/app/node_modules/@deepseek-ai/dsh/package.json"
+ln -s "$REAL_NODE_BIN" "$MIN_PS_STAGE/node/bin/node"
+bash "$REPO/packaging/build-patchset.sh" -r "$MIN_PS_STAGE" -o "$MIN_PATCH_TAR" >/dev/null
+printf '%s  dsh-termux-patches.tar.gz\n' "$(dsh_sha256_file "$MIN_PATCH_TAR")" > "$MIN_SUMS"
+MIN_PIN_PREFIX="$MIN_DIR/prefix/pinned"
+PATH="$MIN_TOOLS:$PATH" HOME="$MIN_HOME" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" MOCK_CHANNELS_404=1 \
+  REAL_HOST_NODE="$REAL_NODE_BIN" DSH_PATCH_NODE="$REAL_NODE_BIN" \
+  bash "$REPO/packaging/install.sh" --minimal -y --prefix "$MIN_PIN_PREFIX" --bin "$MIN_USER_BIN" --no-modify-path >/dev/null
+grep -qx '0.4.0-alpha.1' "$MIN_PIN_PREFIX/app/node_modules/@deepseek-ai/dsh/.mock-ver" \
+  || fail "minimal did not prefer release pin over unverified dist-tags"
 
 # (d) --minimal -i under piped stdin (`curl | bash` simulation) reads channel choice from /dev/tty
 MIN_PREFIX4="$MIN_DIR/prefix4/dsh-termux"
