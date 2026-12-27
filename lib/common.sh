@@ -1488,7 +1488,7 @@ dsh_install_machinery() {
   for f in lib/common.sh lib/patches.sh scripts/update.sh; do
     dsh_atomic_install_file "$stage/$f" "$target/$f" || return 1
   done
-  for f in lib/update-help.sh lib/changelog.mjs NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
+  for f in lib/changelog.mjs NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
     [ -f "$stage/$f" ] || continue
     dsh_atomic_install_file "$stage/$f" "$target/$f" || return 1
   done

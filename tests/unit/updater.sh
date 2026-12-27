@@ -45,7 +45,6 @@ MRULES
 
 cp "$REPO/lib/common.sh" "$U_FROM/lib/common.sh"
 cp "$REPO/lib/patches.sh" "$U_FROM/lib/patches.sh"
-cp "$REPO/lib/update-help.sh" "$U_FROM/lib/update-help.sh"
 cp "$REPO/lib/changelog.mjs" "$U_FROM/lib/changelog.mjs"
 cp "$REPO/scripts/update.sh" "$U_FROM/scripts/update.sh"
 printf '9.9.9-test\n' > "$U_FROM/VERSION"
@@ -88,7 +87,7 @@ cat > "$U_FROM/CHANGELOG.en.md" <<'MCLOGEN'
 - Initial test release.
 MCLOGEN
 
-cp "$U_FROM"/lib/* "$U_RT/lib/"
+cp "$U_FROM/lib/common.sh" "$U_FROM/lib/patches.sh" "$U_FROM/lib/changelog.mjs" "$U_RT/lib/"
 cp "$U_FROM/scripts/update.sh" "$U_RT/scripts/"
 cp "$U_FROM/patches/apply.mjs" "$U_FROM/patches/rules.mjs" "$U_FROM/patches/compat-v2.patch" "$U_RT/patches/"
 cp "$U_FROM/VERSION" "$U_RT/VERSION"
@@ -124,12 +123,10 @@ chmod +x "$U_TOOLS/curl"
 cp "$M_TOOLS/patchelf" "$U_TOOLS/patchelf"
 cp "$M_TOOLS/uname" "$U_TOOLS/uname"
 
-# 11a. A pre-split updater copies only known lib files during self-upgrade.
-cp -R "$U_RT" "$TMP/no-help"
-rm "$TMP/no-help/lib/update-help.sh"
+# 11a. update.sh check (read-only status panel)
 u_check_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
-  DSH_RUNTIME_DIR="$TMP/no-help" DSH_BIN_DIR="$U_BIN" \
-  bash "$TMP/no-help/scripts/update.sh" check)"
+  DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" \
+  bash "$U_RT/scripts/update.sh" check)"
 grep -qF 'v9.9.9-test' <<< "$u_check_out" || fail "update.sh check missing v9.9.9-test: $u_check_out"
 grep -qF 'up to date' <<< "$u_check_out" || fail "update.sh check missing up to date: $u_check_out"
 grep -qF "$DSH_NODE_VERSION_REQ" <<< "$u_check_out" || fail "update.sh check missing Node requirement ($DSH_NODE_VERSION_REQ): $u_check_out"
@@ -192,7 +189,6 @@ CURL
 )
 
 # 11c. update.sh patches --from (bumped VERSION -> applies patch & verifies marker)
-rm "$U_RT/lib/update-help.sh"
 printf '9.9.10-test\n' > "$U_FROM/VERSION"
 u_bump_out="$(PATH="$U_TOOLS:$PATH" TMPDIR="$TMP" GLIBC_PREFIX="$M_GLIBC" \
   DSH_RUNTIME_DIR="$U_RT" DSH_BIN_DIR="$U_BIN" DSH_LANG=zh \
@@ -202,7 +198,6 @@ grep -qF 'applied 1, skipped 0 (1 markers verified)' <<< "$u_bump_out" \
 grep -qF 'dsh-mock-marker' "$U_RT/app/node_modules/@deepseek-ai/dsh-mock/lib/index.js" \
   || fail "update.sh patches did not apply mock-fix.patch"
 [ "$(tr -d '[:space:]' < "$U_RT/VERSION")" = "9.9.10-test" ] || fail "update.sh patches did not update VERSION"
-cmp "$U_FROM/lib/update-help.sh" "$U_RT/lib/update-help.sh" || fail "missing renderer after patch update"
 grep -qF "What's New · dsh-termux (v9.9.9-test -> v9.9.10-test)" <<< "$u_bump_out" \
   || fail "update.sh patches missing What's New section: $u_bump_out"
 grep -qF '新增跨版本更新日志摘要' <<< "$u_bump_out" \
@@ -233,10 +228,10 @@ grep -qF 'keep-prod-dsh-sentinel' "$U_BIN/dsh" \
   || fail "DSH_SKIP_LAUNCHER_REWRITE=1 overwrote $U_BIN/dsh!"
 
 # 11f. Behavioral TTY smoke for help & unknown-option errors (no pixel/RGB assertions)
-python3 - "$REPO/scripts/update.sh" "$REPO/packaging/install.sh" "$TMP/no-help/scripts/update.sh" <<'PY' || fail "TTY help/error smoke failed"
+python3 - "$U_RT/scripts/update.sh" "$REPO/packaging/install.sh" <<'PY' || fail "TTY help/error smoke failed"
 import fcntl, os, pty, re, struct, subprocess, sys, termios
 
-upd, inst, legacy = sys.argv[1:]
+upd, inst = sys.argv[1:]
 ansi_re = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 def run_tty(cmd, cols=80, **extra):
@@ -277,10 +272,8 @@ for args, token in [([], "--tag"), (["notes"], "--since")]:
     for cols in (36, 100):
         rc, styled = run_tty(["bash", upd, *args, "-h"], cols, DSH_CMD_NAME="dsh-staging")
         assert rc == 0 and "Updater Help" in styled and token in styled and "dsh-staging" in styled, styled
-    rc, fallback = run_tty(["bash", legacy, *args, "-h"], DSH_CMD_NAME="dsh-staging")
-    assert rc == 0 and "Updater Help" not in fallback and token in fallback and "dsh-staging" in fallback, fallback
     rc, plain = run_tty(["bash", upd, *args, "-h"], DSH_CMD_NAME="dsh-staging", NO_COLOR="1")
-    assert rc == 0 and plain == fallback, plain
+    assert rc == 0 and "Updater Help" not in plain and token in plain and "dsh-staging" in plain, plain
 
 rc, plain = run_tty(["bash", inst, "-h"])
 assert rc == 0, f"install.sh -h rc={rc}"

@@ -23,7 +23,7 @@ PS_STAGE="$TMP/v3-patches-stage"
 mkdir -p "$PS_STAGE"
 bash "$REPO/packaging/build-patchset.sh" -r "$REPO" -o "$PS_TAR" >/dev/null
 tar -xzf "$PS_TAR" -C "$PS_STAGE" lib scripts patches VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md
-for req in lib/common.sh lib/patches.sh lib/update-help.sh lib/changelog.mjs scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
+for req in lib/common.sh lib/patches.sh lib/changelog.mjs scripts/update.sh patches/apply.mjs patches/rules.mjs patches/compat-v2.patch VERSION NODE_VERSION CHANGELOG.md CHANGELOG.en.md; do
   [ -f "$PS_STAGE/$req" ] || fail "patchset tarball missing $req"
 done
 compgen -G "$PS_STAGE/patches/*.patch" >/dev/null || fail "v2.2.1 compat: patchset has no patches/*.patch"
