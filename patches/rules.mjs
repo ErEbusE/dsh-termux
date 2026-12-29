@@ -142,11 +142,9 @@ export const PATCH_RULES = [
     apply(src, { marker }) {
       return replaceExact(
         src,
-        /([ \t]*)if \(options\.createIfAbsent === true\) try \{\r?\n([ \t]*)await \(hooks\.linkFile \?\? fs\.link\)\(tempPath, path\);\r?\n\1\} catch \(error\) \{\r?\n[ \t]*await guardedCreateFailure\(error, path, display\);\r?\n\1\}/,
-        (_, ind, inner) => [
-          `${ind}if (options.createIfAbsent === true) try {`,
-          `${inner}await (hooks.linkFile ?? fs.link)(tempPath, path);`,
-          `${ind}} catch (error) {`,
+        /^([ \t]*)(await \(hooks\.linkFile \?\? fs\.link\)\(tempPath, path\);\r?\n[ \t]*\} catch \(error\) \{)\r?\n\1await guardedCreateFailure\(error, path, display\);/m,
+        (_, inner, linkAndCatch) => [
+          `${inner}${linkAndCatch}`,
           `${inner}// ${marker}: Android SELinux forbids hardlink(2); COPYFILE_EXCL keeps concurrent createIfAbsent exclusivity.`,
           `${inner}const errno = codeOf(error);`,
           `${inner}const platformLinkDenied = typeof errno === "string" && ${LINK_DENIED_CODES}.includes(errno);`,
@@ -156,7 +154,6 @@ export const PATCH_RULES = [
           `${inner}\tawait guardedCreateFailure(copyError, path, display);`,
           `${inner}}`,
           `${inner}else await guardedCreateFailure(error, path, display);`,
-          `${ind}}`,
         ].join("\n"),
         1,
         "fileOperation createIfAbsent link",

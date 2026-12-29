@@ -65,45 +65,19 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
     const fileOpsSrc = fs.readFileSync(fileOpsFile, "utf8");
     assert.match(fileOpsSrc, /dsh-termux-file-ops-link-fallback/, "missing file-operations link-fallback marker");
     const { fileOperation } = await import(pkgUrl("@deepseek-ai/dsh-util-file-operations/lib/index.js"));
+    const { isFsCreateMode } = await import(pkgUrl("@deepseek-ai/dsh-fs/lib/index.js"));
     const fsPromises = await import("node:fs/promises");
-    const res = await fileOperation(
-      {
-        op: "write",
-        path: dest,
-        display: dest,
-        content: "hello-termux\n",
-        expected: { kind: "createIfAbsent" },
-        basisMaxBytes: 1024,
-      },
-      {
-        fs: fsPromises,
-        path,
-        platform: process.platform,
-        cwd: tmpDir,
-        hooks: { linkFile: eaccesLink },
-      }
+    const expected = { kind: "createIfAbsent" };
+    const guard = isFsCreateMode ? { options: { createMode: 0o644, expected } } : { expected };
+    const create = (file, content, inspectTemp) => fileOperation(
+      { op: "write", path: file, display: file, content, ...guard, basisMaxBytes: 1024 },
+      { fs: fsPromises, path, platform: process.platform, cwd: tmpDir, hooks: { linkFile: eaccesLink, inspectTemp } }
     );
+    const res = await create(dest, "hello-termux\n");
     assert.equal(res.operation, "create");
     assert.equal(fs.readFileSync(dest, "utf8"), "hello-termux\n");
     await assert.rejects(
-      () =>
-        fileOperation(
-          {
-            op: "write",
-            path: dest,
-            display: dest,
-            content: "overwrite-attempt\n",
-            expected: { kind: "createIfAbsent" },
-            basisMaxBytes: 1024,
-          },
-          {
-            fs: fsPromises,
-            path,
-            platform: process.platform,
-            cwd: tmpDir,
-            hooks: { linkFile: eaccesLink },
-          }
-        ),
+      () => create(dest, "overwrite-attempt\n"),
       (err) => err && err.code === "FS_NOT_OBSERVED"
     );
     // Concurrent race: two createIfAbsent callers passing inspectTemp together
@@ -118,24 +92,7 @@ const pkgUrl = (rel) => pathToFileURL(path.join(workDir, "node_modules", rel)).h
         if (arrived === 2) release();
         await gate;
       };
-      const attempt = (body) =>
-        fileOperation(
-          {
-            op: "write",
-            path: raceDest,
-            display: raceDest,
-            content: body,
-            expected: { kind: "createIfAbsent" },
-            basisMaxBytes: 1024,
-          },
-          {
-            fs: fsPromises,
-            path,
-            platform: process.platform,
-            cwd: tmpDir,
-            hooks: { linkFile: eaccesLink, inspectTemp: barrier },
-          }
-        );
+      const attempt = (body) => create(raceDest, body, barrier);
       const settled = await Promise.allSettled([attempt("writer-a\n"), attempt("writer-b\n")]);
       const ok = settled.filter((r) => r.status === "fulfilled");
       const err = settled.filter((r) => r.status === "rejected");
