@@ -5,6 +5,17 @@ dsh-termux cumulative changelog (English mirror of CHANGELOG.md; user-facing pro
 - Top-level bullets under `### Upgrade Notes` are prioritized and highlighted in cross-version summaries.
 -->
 
+## v3.3.2 (2026-12-29)
+
+### Fixes
+
+- **Fixed a file creation patch that failed to apply when upgrading to `dsh 0.4.1-alpha.1`.**
+  - When Android blocks hard links, both local file operations and the execution daemon can still create files without overwriting existing ones.
+
+### Upgrade Notes
+
+- Run `dsh update patches` to update the patches without changing your dsh version. If an earlier upgrade to `0.4.1-alpha.1` failed, retry `dsh update -v 0.4.1-alpha.1` after updating the patches.
+
 ## v3.3.1 (2026-12-27)
 
 ### Fixes & Improvements
