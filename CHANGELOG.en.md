@@ -5,6 +5,17 @@ dsh-termux cumulative changelog (English mirror of CHANGELOG.md; user-facing pro
 - Top-level bullets under `### Upgrade Notes` are prioritized and highlighted in cross-version summaries.
 -->
 
+## v3.3.3 (2026-12-30)
+
+### Version Update
+
+- **The prebuilt runtime now bundles `dsh 0.4.1-alpha.1`, up from `0.4.0-rc.1`.**
+  - Upstream improved automatic permission review, simplified session modes, and fixed migration failures affecting some older sessions.
+
+### Upgrade Notes
+
+- Run `dsh update -v 0.4.1-alpha.1` to upgrade an existing installation without reinstalling. Running `dsh update patches` alone does not change your `dsh` version.
+
 ## v3.3.2 (2026-12-29)
 
 ### Fixes
