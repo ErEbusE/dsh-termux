@@ -1,5 +1,51 @@
 <!-- Auto-generated from deepseek-ai/deepseek-harness GitHub Releases by packaging/sync-upstream-changelog.mjs (zh). -->
 
+## v0.4.1-alpha.1 (2026-12-29)
+
+### 新增功能
+
+- 自动权限审查模式升级，提升判断准确性并降低对用户的打扰。
+- 五种会话模式简化为智能体模式，可在高级设置中单独开关聊天模式与传统模式。
+
+### 体验优化
+
+- 对话 Markdown 排版提升短回复可读性，收紧标题、链接与段落间距，改进嵌套列表缩进。
+- 改进对话失败提示，错误码显示本地化原因，原始错误收进可展开的详情。
+- 子智能体支持按提供方选择模型、单独授权父模型并锁定默认项。
+- 自动电脑操作 Computer Use 支持在 Agent 预设维度开关，极简模式默认不提供。
+- 侧栏预览针对普通文本改用代码查看器打开并支持文件内查找、复制和行号定位，迁移见升级指南。
+
+### 问题修复
+
+- 修复空闲且已有保留队列时发送新消息错显为对话气泡、无法编辑或删除的问题。
+- 修复低版本会话可能无法迁移继续对话的问题，迁移时保留原有权限预设、沙箱模式与审批策略。
+- 修复窄标题栏隐藏会话预设标签的问题，保留预设图标并支持点击或悬停查看名称与描述。
+- 修复选中聊天文本时「引用文本」悬浮胶囊被一起选中的问题。
+- 修复 Computer Use 使用时 Windows 部分窗口静止时误报 WINDOW_CHANGED，导致无法按截图坐标点击的问题。
+- 修复桌面端向后台网页发送输入时抢占主窗口焦点的问题，后台输入不再影响主窗口编辑。
+- Windows 客户端添加的工作区或文件夹若在进程安装目录内会进行二次确认。
+- 修复 Linux AppImage 在 `workspace-write` 沙箱中无法启动工具子进程的问题，只读挂载 AppImage 运行目录。
+- 修复 Linux Python SDK 运行时无法启用 Landlock 沙箱的问题。
+
+### 其他变更
+
+- Cordis 包名称解析机制对 cordis 和 @deepseek-ai/cordis 支持重定向加载到相同模块实例。
+- 同步 Cordis 上游多项调整：`ctx.use()` 代替 `ctx.plugin()`，生命周期迁移至 `id` / `isLive` / `isReady` / `isDisposed` API，`FiberError` 代替 `CordisError`，`ctx.serial()` / `ctx.bail()` 调整终止判断，`fiber.signal` 调整终止时机，请按升级指南迁移。
+- 调整 deepseekAccount 模块，分拆通知与聊天记录导出接口，请按升级指南迁移。
+- 调整 `ctx.agentPresets.recompose()` 改用 `ctx.agentPresets.select(agent, id)`，请按升级指南迁移。
+- Bash 与 PowerShell 共用 `@deepseek-ai/dsh-shell-local` 单次命令生命周期，并修正取消与超时判定，请按升级指南迁移。
+- 更新 `writeText` 与 `writeBytes` API 要求显式创建模式 `FsWriteOptions`，SSH 协议升级至 4，请按升级指南迁移。
+- 升级 pi-ai 适配器与 OAR 运行时至 1.12.0，配置迁移见升级指南。
+- 工具调用界面扩展接口新增 `tool.call.annotation` 附属位。
+- 插件管理（实验性）分组添加会话搜索插件。
+
+## v0.4.0-rc.2 (2026-12-29)
+
+### 问题修复
+
+- write、apply_patch 等工具新建文件操作改为使用 0644 权限代替原有造成读取限制的 0600 权限。
+- 修复已结束、手动停止的轮次在特定结果下可能不显示分叉按钮的问题。
+
 ## v0.4.0-rc.1 (2026-12-26)
 
 ### 新增功能
