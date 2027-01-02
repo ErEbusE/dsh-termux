@@ -1,5 +1,29 @@
 <!-- Auto-generated from deepseek-ai/deepseek-harness GitHub Releases by packaging/sync-upstream-changelog.mjs (en). -->
 
+## v0.4.1-alpha.2 (2027-01-01)
+
+### New Features
+
+- Web search now supports image search by text or by an existing image, and displays thumbnails in search results.
+- Added session deletion with cleanup of related subagents, side conversations, and scheduled tasks.
+- Added in-place editing and saving for sidebar files (UTF-8 only).
+
+### Improvements
+
+- The composer now supports expanding and collapsing long drafts with height transitions and mobile keyboard support.
+
+### Bug Fixes
+
+- Fixed MCP servers failing to connect when their instructions exceed the size limit.
+- Fixed Windows Chinese IMEs deleting text after a selection when replacing the selected text.
+- Fixed the confirmation dialog layout when archiving a session with active background jobs.
+- Fixed Computer Use on Windows failing to activate minimized windows or windows on another virtual desktop.
+
+### Chores
+
+- Synced several Cordis upstream changes: added fiber.setInject(), plus fiber.settle() / fiber.snapshot / Fiber.then, Fiber.await() now rejects with the original thrown value and clears failures on dispose, ctx.get() drops its strict parameter and matches property access, and several types changed. See the upstream Cordis PRs [cordiverse/cordis#277](https://github.com/cordiverse/cordis/pull/277), [cordiverse/cordis#307](https://github.com/cordiverse/cordis/pull/307), [cordiverse/cordis#332](https://github.com/cordiverse/cordis/pull/332), [cordiverse/cordis#398](https://github.com/cordiverse/cordis/pull/398), [cordiverse/cordis#400](https://github.com/cordiverse/cordis/pull/400), [cordiverse/cordis#401](https://github.com/cordiverse/cordis/pull/401), [cordiverse/cordis#410](https://github.com/cordiverse/cordis/pull/410), [cordiverse/cordis#415](https://github.com/cordiverse/cordis/pull/415), [cordiverse/cordis#428](https://github.com/cordiverse/cordis/pull/428), [cordiverse/cordis#443](https://github.com/cordiverse/cordis/pull/443), [cordiverse/cordis#451](https://github.com/cordiverse/cordis/pull/451), [cordiverse/cordis#452](https://github.com/cordiverse/cordis/pull/452), [cordiverse/cordis#463](https://github.com/cordiverse/cordis/pull/463), [cordiverse/cordis#466](https://github.com/cordiverse/cordis/pull/466), [cordiverse/cordis#467](https://github.com/cordiverse/cordis/pull/467), [cordiverse/cordis#475](https://github.com/cordiverse/cordis/pull/475), [cordiverse/cordis#503](https://github.com/cordiverse/cordis/pull/503), and [cordiverse/cordis#527](https://github.com/cordiverse/cordis/pull/527) for technical details, and follow the upgrade guide to adapt.
+- Added the session/before-append plugin validation event, letting plugins reject appends before the session log is written.
+
 ## v0.4.1-alpha.1 (2026-12-29)
 
 ### New Features

@@ -1,5 +1,29 @@
 <!-- Auto-generated from deepseek-ai/deepseek-harness GitHub Releases by packaging/sync-upstream-changelog.mjs (zh). -->
 
+## v0.4.1-alpha.2 (2027-01-01)
+
+### 新增功能
+
+- 网页搜索支持以文搜图和以图搜图，并在搜索结果中展示略缩图。
+- 新增会话删除功能，同时清理关联子代理、侧边对话及定时任务。
+- 新增侧栏文件编辑及保存功能（仅 UTF-8 编码）。
+
+### 体验优化
+
+- 输入框针对长草稿场景支持展开与收起带高度过渡，并适配移动端键盘。
+
+### 问题修复
+
+- 修复 MCP 服务器使用说明超过长度上限时导致连接失败的问题。
+- 修复 Windows 中文输入法替换选区时误删选区后文字的问题。
+- 修正归档仍有后台任务的会话的确认弹窗界面内容布局显示问题。
+- 修复 Computer Use 在 Windows 平台激活最小化或位于其他虚拟桌面的窗口时容易失败的问题。
+
+### 其他变更
+
+- 同步 Cordis 上游多项调整：新增 fiber.setInject()，以及 fiber.settle() / fiber.snapshot / Fiber.then，Fiber.await() 按原始抛出值拒绝并在释放时清除失败，ctx.get() 移除 strict 参数并与属性访问一致，修改部分类型。相关技术细节见 cordis 上游 [cordiverse/cordis#277](https://github.com/cordiverse/cordis/pull/277)、[cordiverse/cordis#307](https://github.com/cordiverse/cordis/pull/307)、[cordiverse/cordis#332](https://github.com/cordiverse/cordis/pull/332)、[cordiverse/cordis#398](https://github.com/cordiverse/cordis/pull/398)、[cordiverse/cordis#400](https://github.com/cordiverse/cordis/pull/400)、[cordiverse/cordis#401](https://github.com/cordiverse/cordis/pull/401)、[cordiverse/cordis#410](https://github.com/cordiverse/cordis/pull/410)、[cordiverse/cordis#415](https://github.com/cordiverse/cordis/pull/415)、[cordiverse/cordis#428](https://github.com/cordiverse/cordis/pull/428)、[cordiverse/cordis#443](https://github.com/cordiverse/cordis/pull/443)、[cordiverse/cordis#451](https://github.com/cordiverse/cordis/pull/451)、[cordiverse/cordis#452](https://github.com/cordiverse/cordis/pull/452)、[cordiverse/cordis#463](https://github.com/cordiverse/cordis/pull/463)、[cordiverse/cordis#466](https://github.com/cordiverse/cordis/pull/466)、[cordiverse/cordis#467](https://github.com/cordiverse/cordis/pull/467)、[cordiverse/cordis#475](https://github.com/cordiverse/cordis/pull/475)、[cordiverse/cordis#503](https://github.com/cordiverse/cordis/pull/503)、[cordiverse/cordis#527](https://github.com/cordiverse/cordis/pull/527)，请按升级指南适配。
+- Session 新增插件校验事件 session/before-append，插件可在日志写入前拒绝追加。
+
 ## v0.4.1-alpha.1 (2026-12-29)
 
 ### 新增功能
